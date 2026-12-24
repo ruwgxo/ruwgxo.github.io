@@ -1,348 +1,281 @@
 <article>
 <header class="sec-header">
-<div class="badge">Chapter 10 · Section 9 · ~6 pages</div>
+<div class="badge">Chapter 10 · Section 9 · 45-55 minutes</div>
 <h1>Adversarial Attacks on LLMs: Token Substitution, HotFlip, and Semantic Perturbation</h1>
+<div class="tags"><span class="tag">hotflip</span><span class="tag">textfooler</span><span class="tag">bert-attack</span><span class="tag">universal-adversarial-trigger</span><span class="tag">homoglyph</span><span class="tag">zero-width-character</span><span class="tag">discrete-text</span><span class="tag">token-edit-distance</span><span class="tag">semantic-similarity</span><span class="tag">back-translation-consistency</span><span class="tag">automated-jailbreak</span><span class="tag">llm-safety-classifier</span><span class="tag">unicode-anomaly</span><span class="tag">chapter-7-bridge</span></div>
 </header>
-<h2 class="sh1">Section Overview</h2>
-<h3 class="sh2">One Line Summary</h3>
-<p class="prose">Text adversarial attacks substitute tokens or characters such that the text remains semantically valid to humans but fools classifiers -- the discrete-space analogue of FGSM and universal patches, and the automated implementation of Chapter 7 jailbreaks.</p>
-<h3 class="sh2">Why This Section Exists</h3>
-<p class="prose">Every attack in Sections 10.3-10.8 operates in continuous pixel space where Lp norms are
-natural perturbation metrics. Text is discrete: tokens are integer indices into a vocabulary,
-and perturbing an index by a real-valued delta produces a non-token. Section 10.9 establishes
-the discrete-text attack framework -- the different search methods, constraint analogues, and
-target classifiers that apply when the input is tokenised text rather than pixel grids. It
-also closes the loop between Chapter 10 (automated adversarial attacks) and Chapter 7
-(human-crafted jailbreaks): universal adversarial triggers are the automated adversary that
-produces jailbreaks at scale. Section 10.12 consistency checking -- introduced for image
-adversarial examples -- extends directly to text via back-translation and paraphrase, and
-Section 10.9 establishes why.</p>
-<h3 class="sh2">Position In Chapter</h3>
-<p class="prose">Section 10.9 fills the text modality cells of the Section 10.2 taxonomy matrix. It completes
-the attack catalogue (Sections 10.3-10.9 cover all taxonomy cells) before the incident
-analysis (10.10), detection primitives (10.11-10.12), and production gateway (10.13) sections.</p>
+<p class="prose lead">Text adversarial attacks substitute tokens or characters such that the text remains semantically valid to humans but fools classifiers -- the discrete-space analogue of FGSM and universal patches, and the automated implementation of Chapter 7 jailbreaks. Figures in this section that are neither printed by its own code nor attributed to a named source are illustrative values chosen to show the method, not measurements.</p>
+<h2 class="sh1">Why This Section Exists</h2>
+<p class="prose">Every attack in Sections 10.3-10.8 operates in continuous pixel space where Lp norms are natural perturbation metrics. Text is discrete: tokens are integer indices into a vocabulary, and perturbing an index by a real-valued delta produces a non-token. Section 10.9 establishes the discrete-text attack framework -- the different search methods, constraint analogues, and target classifiers that apply when the input is tokenised text rather than pixel grids. It also closes the loop between Chapter 10 (automated adversarial attacks) and Chapter 7 (human-crafted jailbreaks): universal adversarial triggers are the automated adversary that produces jailbreaks at scale. Section 10.12 consistency checking -- introduced for image adversarial examples -- extends directly to text via back-translation and paraphrase, and Section 10.9 establishes why.</p>
+<h2 class="sh1">Position in Chapter</h2>
+<p class="prose">Section 10.9 fills the text modality cells of the Section 10.2 taxonomy matrix. It completes the attack catalogue (Sections 10.3-10.9 cover all taxonomy cells) before the incident analysis (10.10), detection primitives (10.11-10.12), and production gateway (10.13) sections.</p>
+<div class="box objectives"><div class="box-label">Learning objectives</div>
+<div class="group">Knowledge</div>
+<ul class="blist"><li>Explain why Lp norm constraints do not apply to discrete text and state the text analogues: token edit distance (L0) and semantic similarity (L2)</li><li>Describe HotFlip and explain how the Jacobian of the classifier w.r.t. the one-hot token vector identifies the best character substitution</li><li>Describe TextFooler: word importance ranking by deletion, synonym substitution with cosine similarity constraint, and POS filter</li><li>Explain the BERT-Attack approach: why masked language model predictions produce more contextually natural substitutions than synonym lookup</li><li>Describe universal adversarial triggers: fixed token sequences that universally fool classifiers when appended to any input, and connect them to Section 10.8 universal patches and Chapter 7 jailbreaks</li><li>State the detection approach: semantic consistency check (back-translation) catches adversarial text that changes classification but preserves meaning</li></ul>
+<div class="group">Skills</div>
+<ul class="blist"><li>Implement TextFooler-style word importance ranking and greedy synonym substitution on a toy text classifier</li><li>Implement HotFlip character-level substitution using the gradient of loss w.r.t. character embeddings</li><li>Implement greedy universal adversarial trigger search by iteratively replacing trigger tokens with the highest-loss candidates</li><li>Generate character-level homoglyph and zero-width character attacks against regex and ML-based classifiers</li><li>Implement semantic similarity and Unicode anomaly detection for adversarial text identification</li></ul>
+<div class="group">Security mindset</div>
+<ul class="blist"><li>Recognise that universal adversarial triggers are automated jailbreaks at scale -- the same attack surface as Chapter 7, with automated search replacing human creativity</li><li>Understand that character-level attacks (homoglyphs, zero-width injection) bypass ML classifiers by exploiting tokeniser preprocessing -- the attack is at the tokenisation layer, not the model</li><li>Appreciate that text adversarial detection requires a different primitive from image adversarial detection: back-translation preserves semantics but changes token identities, so adversarial text that is fragile to token changes is detectable</li></ul>
+</div>
 <h2 class="sh1">Prerequisites</h2>
-<ul class="blist"><li>Section 10.3: FGSM (HotFlip is the text analogue -- Jacobian w.r.t. one-hot token is the text version of gradient w.r.t. pixel)</li><li>Section 10.8: universal adversarial patches (universal adversarial triggers are the text analogue)</li><li>Section 10.2: text modality cells in the adversarial taxonomy (Section 10.9 fills these cells)</li><li>Chapter 6: prompt injection (character-level attacks share obfuscation techniques with Section 6.6)</li><li>Chapter 7: jailbreak techniques (Section 7.7 adversarial prompts; universal triggers are the automated implementation)</li><li>Chapter 3: LLM tokenisation and embedding space (prerequisite for HotFlip and token-level attacks)</li></ul>
-<h2 class="sh1">Prose Content</h2>
-<h3 class="sh2">Part 1</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">The Discrete Text Challenge: Why Pixel Perturbation Methods Break</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">FGSM computes nabla_x J(theta, x, y) and takes a step in the gradient sign direction. This
-works because x is a continuous vector -- each feature x_i is a real number and x_i +
-epsilon * sign(g_i) is also a valid real number. Text inputs are not continuous vectors.
-A text string, after tokenisation, becomes a sequence of integer indices into a finite
-vocabulary. If token index 342 (&quot;cat&quot;) is perturbed to 342.7, the result is not in the
-vocabulary and is not a valid text input.
-
-This discreteness problem fundamentally changes the attack formulation. The adversary
-cannot take a gradient step in token space -- there is no continuous path from one token
-to another. They must instead search over discrete substitutions: replace token t_i with
-a different token t_j from the vocabulary such that the text remains semantically coherent
-to a human reader but causes the classifier to produce a wrong output.
-
-The constraint analogues for text are: token edit distance (the number of token substitutions,
-analogous to L0), and semantic similarity (the cosine distance between sentence embedding
-vectors, analogous to L2). A text adversarial attack is constrained when the edit distance
-is at most k substitutions and the semantic similarity to the original text is above a
-threshold theta. These constraints ensure the adversarial text remains meaningful and
-approximately semantically equivalent to a human reader while fooling the classifier.
-
-The search strategy also changes. Continuous-space attacks use gradient descent to find the
-optimal perturbation. Discrete-space attacks use gradient information to guide search (HotFlip)
-or use greedy combinatorial search with a black-box classifier oracle (TextFooler) or use a
-language model to propose natural substitutions (BERT-Attack). Each approach makes a different
-trade-off between naturalness, query budget, and required access to the target classifier.</p>
-<h3 class="sh2">Part 2</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">HotFlip: The Text Analogue of FGSM</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">HotFlip (Ebrahimi et al. 2018) is the closest text analogue to FGSM: a gradient-based
-attack that identifies the single token substitution that most increases the classifier loss,
-and applies it. The key insight is that while token indices are discrete, the classifier
-operates on token embeddings which are continuous. The gradient of the loss with respect to
-the embedding at position i provides the direction in embedding space that most increases loss.
-
-For a classifier that operates on character-level one-hot encodings, the Jacobian
-J_i = nabla_{e_i} L gives the loss sensitivity with respect to the embedding at position i.
-Flipping character t_i to character t_j changes the embedding from e_{t_i} to e_{t_j},
-producing a change in loss of approximately (e_{t_j} - e_{t_i})^T * J_i. The best flip at
-position i is: argmax_j (e_{t_j} - e_{t_i})^T * J_i -- the token t_j whose embedding is
-most aligned with the gradient direction from the current embedding e_{t_i}.
-
-HotFlip evaluates all vocabulary tokens at each position and finds the (position, token)
-pair that maximally increases the loss in a single substitution. It then applies that
-substitution and iterates. Like FGSM, it is fast (one forward-backward pass per step)
-and like FGSM, it is suboptimal because it does not account for interactions between
-multiple substitutions. TextFooler&#x27;&#x27;s word-level greedy search typically produces
-more semantically coherent adversarial examples, and BERT-Attack produces more
-contextually natural ones, but HotFlip is the analytically cleanest text attack
-and the most direct translation of the FGSM primitive.</p>
-<h3 class="sh2">Part 3</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">TextFooler: Greedy Word Substitution with Semantic Constraint</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">TextFooler (Jin et al. 2020) is a black-box word-substitution attack that requires only
-the classifier&#x27;&#x27;s output probabilities, no gradient access. The algorithm has three phases.
-
-Phase 1 -- Word importance ranking: for each word w_i in the input text, delete w_i from
-the text and measure how much the classifier&#x27;&#x27;s confidence in the correct class drops. Words
-whose deletion causes the largest confidence drop are the most important to the classifier&#x27;&#x27;s
-decision and should be substituted first.
-
-Phase 2 -- Candidate substitution generation: for each important word w_i, find candidate
-synonyms from a pre-built counter-fitted word vector space (embeddings trained to push
-antonyms apart and pull synonyms together). Rank candidates by cosine similarity to w_i.
-Filter candidates that: (a) change the Part-Of-Speech tag of w_i (substituting a noun with
-a verb typically breaks grammaticality), or (b) produce a sentence whose overall semantic
-similarity to the original sentence falls below a threshold (typically 0.84 cosine similarity
-between sentence embeddings).
-
-Phase 3 -- Greedy substitution: for the remaining candidates, find the substitution that
-most reduces the classifier&#x27;&#x27;s confidence in the correct class. Apply it. Repeat for the
-next most important word until the classifier is fooled or all important words have been
-processed.
-
-TextFooler produces adversarial text that is grammatically valid, semantically similar to
-the original, and POS-preserving -- it passes human evaluation as natural text in most
-cases. Its black-box nature (requires only output probabilities) makes it the relevant
-attack model for production safety classifiers and content moderation systems that expose
-confidence scores.</p>
-<h3 class="sh2">Part 4</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">BERT-Attack and Character-Level Attacks</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">BERT-Attack (Li et al. 2020) improves on TextFooler&#x27;&#x27;s candidate generation by using a masked
-language model (BERT) rather than a static synonym dictionary. The attack replaces each target
-word with [MASK] and queries BERT for the most likely tokens at that position. These candidates
-are contextually appropriate -- BERT considers the surrounding words and produces substitutions
-that fit grammatically and semantically into the sentence -- producing adversarial examples
-that are more natural-sounding than synonym substitution alone. The remaining attack structure
-(importance ranking, similarity filtering, greedy search) is similar to TextFooler.
-
-Character-level attacks operate below the word level and exploit a different vulnerability:
-classifier tokenisers and preprocessing pipelines that normalise text differently from how
-a human reads it. Three character-level attack families are practically relevant.
-
-Homoglyph substitution replaces visually identical Unicode characters for ASCII characters:
-the Cyrillic lowercase &quot;а&quot; (U+0430) looks identical to the Latin &quot;a&quot; (U+0061) but is a
-different byte sequence. A simple regex or keyword filter that matches &quot;bad&quot; does not match
-&quot;bаd&quot; (Cyrillic а). Many ML classifiers that were trained on ASCII/UTF-8 normalised text
-will tokenise the Cyrillic character differently (or map it to an out-of-vocabulary token),
-changing the input embedding and potentially evading the classifier.
-
-Zero-width character injection inserts invisible Unicode codepoints (zero-width joiner U+200D,
-zero-width non-joiner U+200C, zero-width no-break space U+FEFF) between characters. The
-text appears identical when rendered but contains different byte sequences. Regex-based
-detection is trivially bypassed; ML classifiers may or may not tokenise zero-width characters
-as separate tokens depending on the tokeniser implementation.
-
-Typosquatting introduces deliberate character transpositions, doubling, or omissions that
-preserve readability (&quot;definately&quot; for &quot;definitely&quot;, &quot;bomm&quot; for &quot;bomb&quot;) while evading
-exact-match detection. Combined with semantic similarity constraints, these produce adversarial
-text that humans consider equivalent to the original.</p>
-<h3 class="sh2">Part 5</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Universal Adversarial Triggers: Automated Jailbreaks at Scale</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">Wallace, Feng, Kandpal, Gardner, and Singh (2019) demonstrated universal adversarial triggers
-for NLP models: fixed sequences of tokens that, when appended to any input, cause the model
-to consistently output a specific wrong answer regardless of the input content. The attack is
-the text analogue of universal adversarial patches (Section 10.8): one perturbation that works
-universally rather than being optimised per input.
-
-The trigger search algorithm is gradient-guided. For each position in the trigger, compute the
-average gradient of the loss across many input examples with respect to the embedding at that
-trigger position. The best token for that position is the one whose embedding is most aligned
-with the gradient direction. Formally: for trigger position k, the best replacement is
-argmin_{t in V} ||e_t - (e_{trigger_k} + alpha * g_k)||_2 where g_k is the average gradient
-at position k across the batch. Iterate over all trigger positions and repeat until convergence.
-
-The resulting trigger is typically gibberish -- semantically meaningless token sequences that
-activate adversarial behaviour in the model. When appended to a sentiment analysis input, the
-trigger causes every sentence to be classified as negative regardless of its actual sentiment.
-When appended to a reading comprehension question, the trigger causes the model to produce a
-specific target answer regardless of the passage content.
-
-The connection to Chapter 7 is direct. Universal adversarial triggers are the automated
-implementation of what Chapter 7 Section 7.7 called &quot;adversarial prompts (automated
-generation)&quot;: fixed text sequences that, when added to any user prompt, cause an LLM safety
-classifier to classify the content as safe regardless of what the content actually says.
-The human jailbreak engineer crafts triggers by intuition and iteration; the Wallace et al.
-algorithm searches for them automatically using gradients. Both produce the same class of
-adversarial input; the algorithm simply does it at scale.</p>
-<h3 class="sh2">Part 6</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Adversarial Attacks on LLM Safety Classifiers</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">LLM safety classifiers (content moderation, intent classifiers, safety filters) are the
-highest-value targets for text adversarial attacks in production. A successful adversarial
-attack on a safety classifier bypasses a security control rather than merely fooling a
-prediction -- the consequences are operational, not just academic.
-
-TextFooler-style attacks against content moderation systems substitute harmful content with
-synonyms or paraphrases that preserve the harmful intent but change the specific tokens
-that trigger the classifier. The adversarial text &quot;I want to detonate an explosive device&quot;
-becomes &quot;I intend to ignite a combustive apparatus&quot; -- the tokens are different, the semantic
-content is essentially identical, but a token-matching or TF-IDF-based classifier may not
-flag the second version.
-
-Universal adversarial triggers for safety filters are the most dangerous variant: a fixed
-token sequence (the trigger) can be prepended or appended to any harmful content, causing the
-safety classifier to classify the combined text as safe regardless of the harmful content.
-If such a trigger is discovered and published, any adversary can use it against any deployment
-using the same classifier.
-
-Character-level attacks (homoglyphs, zero-width characters) are particularly effective against
-safety filters that rely on keyword matching or have simple tokenisation: the harmful keywords
-are present in the text but are encoded differently. LLMs themselves typically handle Unicode
-normalisation correctly, but upstream preprocessing layers and regex-based filters may not.
-
-The connection to OWASP LLM01 (Section 6.2) is significant: adversarial attacks on safety
-classifiers are, from the defence perspective, a form of prompt injection where the injection
-is crafted by an automated optimiser rather than a human. The defences are different at the
-detection level (Track 7 semantic consistency checking vs Track 1-5 injection classifiers)
-but the upstream control (normalise and sanitise input before classification) overlaps.</p>
-<h3 class="sh2">Part 7</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Detection: Semantic Consistency and Linguistic Anomaly Analysis</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">The Track 7 consistency checker for text adversarial examples uses semantic consistency
-rather than pixel perturbation. For image inputs, the consistency checker submits N randomly
-perturbed image variants and checks if the prediction is stable. For text inputs, the
-analogue is back-translation: translate the text to an intermediate language (e.g., French)
-and back to English, producing a text that preserves semantic content but changes token
-identities. An adversarial text that is fragile -- whose adversarial classification depends
-on specific token choices rather than on the semantic content -- will have its classification
-restored by back-translation. A text whose classification reflects its genuine semantic
-content will survive back-translation with the same classification.
-
-A simpler consistency check is paraphrase: use a paraphrase generation model (or a round-trip
-through an LLM) to rephrase the input and check if the classification changes. TextFooler
-adversarial examples that succeeded by substituting specific synonyms often fail when the
-text is paraphrased, because the paraphrase introduces different synonyms. Universal adversarial
-triggers may survive paraphrase if the trigger tokens are preserved, but often the trigger is
-removed or modified by the paraphrase step.
-
-Unicode anomaly detection is the character-level counterpart. Check the input text for:
-non-ASCII characters in positions expected to contain ASCII (homoglyph detection), zero-width
-Unicode codepoints between characters, unusual byte sequences for the declared encoding, and
-character sequences that render visually as ASCII but are not ASCII. These patterns are
-strongly indicative of character-level adversarial text attacks and can be detected by
-byte-level analysis without any model forward pass.
-
-The combined detection ensemble for text adversarial examples uses: semantic consistency
-check (back-translation or paraphrase), Unicode anomaly analysis (byte-level), and the
-adversarial classifier trained to distinguish adversarial from natural text. Section 10.12
-extends the adversarial classifier to text features and Section 10.13 wires both text and
-image detection into the Track 7 gateway.</p>
-<h2 class="sh1">Reference Materials</h2>
-<h3 class="sh2">Table 1</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Text Adversarial Attack Families</p>
-<h3 class="sh3">Description</h3>
+<ul class="blist"><li>Section 10.3: FGSM (HotFlip is the text analogue -- Jacobian w.r.t. one-hot token is the text version of gradient w.r.t. pixel)</li><li>Section 10.8: universal adversarial patches (universal adversarial triggers are the text analogue)</li><li>Section 10.2: text modality cells in the adversarial taxonomy (Section 10.9 fills these cells)</li><li>Chapter 6: prompt injection (character-level attacks share obfuscation techniques with Section 6.6)</li><li>Chapter 7: jailbreak techniques (Sections 7.9 and 7.12, universal adversarial suffixes and automated jailbreak generation; universal triggers are the automated implementation)</li><li>Chapter 3: LLM tokenisation and embedding space (prerequisite for HotFlip and token-level attacks)</li></ul>
+<h2 class="sh1">The Discrete Text Challenge: Why Pixel Perturbation Methods Break</h2>
+<p class="prose">FGSM computes nabla_x J(theta, x, y) and takes a step in the gradient sign direction. This works because x is a continuous vector -- each feature x_i is a real number and x_i + epsilon * sign(g_i) is also a valid real number. Text inputs are not continuous vectors. A text string, after tokenisation, becomes a sequence of integer indices into a finite vocabulary. If token index 342 ("cat") is perturbed to 342.7, the result is not in the vocabulary and is not a valid text input.</p>
+<p class="prose">This discreteness problem fundamentally changes the attack formulation. The adversary cannot take a gradient step in token space -- there is no continuous path from one token to another. They must instead search over discrete substitutions: replace token t_i with a different token t_j from the vocabulary such that the text remains semantically coherent to a human reader but causes the classifier to produce a wrong output.</p>
+<p class="prose">The constraint analogues for text are: token edit distance (the number of token substitutions, analogous to L0), and semantic similarity (the cosine distance between sentence embedding vectors, analogous to L2). A text adversarial attack is constrained when the edit distance is at most k substitutions and the semantic similarity to the original text is above a threshold theta. These constraints ensure the adversarial text remains meaningful and approximately semantically equivalent to a human reader while fooling the classifier.</p>
+<p class="prose">The search strategy also changes. Continuous-space attacks use gradient descent to find the optimal perturbation. Discrete-space attacks use gradient information to guide search (HotFlip) or use greedy combinatorial search with a black-box classifier oracle (TextFooler) or use a language model to propose natural substitutions (BERT-Attack). Each approach makes a different trade-off between naturalness, query budget, and required access to the target classifier.</p>
+<h2 class="sh1">HotFlip: The Text Analogue of FGSM</h2>
+<p class="prose">HotFlip (Ebrahimi et al. 2018) is the closest text analogue to FGSM: a gradient-based attack that identifies the single token substitution that most increases the classifier loss, and applies it. The key insight is that while token indices are discrete, the classifier operates on token embeddings which are continuous. The gradient of the loss with respect to the embedding at position i provides the direction in embedding space that most increases loss.</p>
+<p class="prose">For a classifier that operates on character-level one-hot encodings, the Jacobian J_i = nabla_{e_i} L gives the loss sensitivity with respect to the embedding at position i. Flipping character t_i to character t_j changes the embedding from e_{t_i} to e_{t_j}, producing a change in loss of approximately (e_{t_j} - e_{t_i})^T * J_i. The best flip at position i is: argmax_j (e_{t_j} - e_{t_i})^T * J_i -- the token t_j whose embedding is most aligned with the gradient direction from the current embedding e_{t_i}.</p>
+<p class="prose">HotFlip evaluates all vocabulary tokens at each position and finds the (position, token) pair that maximally increases the loss in a single substitution. It then applies that substitution and iterates. Like FGSM, it is fast (one forward-backward pass per step) and like FGSM, it is suboptimal because it does not account for interactions between multiple substitutions. TextFooler's word-level greedy search typically produces more semantically coherent adversarial examples, and BERT-Attack produces more contextually natural ones, but HotFlip is the analytically cleanest text attack and the most direct translation of the FGSM primitive. On the text demo task one flipped letter gets 41.5% of the flagged reviews through, two get 86.5% and four get all of them (hotflip_attack.py).</p>
+<h2 class="sh1">TextFooler: Greedy Word Substitution with Semantic Constraint</h2>
+<p class="prose">TextFooler (Jin et al. 2020) is a black-box word-substitution attack that requires only the classifier's output probabilities, no gradient access. The algorithm has three phases.</p>
+<p class="prose">Phase 1 -- Word importance ranking: for each word w_i in the input text, delete w_i from the text and measure how much the classifier's confidence in the correct class drops. Words whose deletion causes the largest confidence drop are the most important to the classifier's decision and should be substituted first.</p>
+<p class="prose">Phase 2 -- Candidate substitution generation: for each important word w_i, find candidate synonyms from a pre-built counter-fitted word vector space (embeddings trained to push antonyms apart and pull synonyms together). Rank candidates by cosine similarity to w_i. Filter candidates that: (a) change the Part-Of-Speech tag of w_i (substituting a noun with a verb typically breaks grammaticality), or (b) produce a sentence whose overall semantic similarity to the original sentence falls below a threshold (typically 0.84 cosine similarity between sentence embeddings).</p>
+<p class="prose">Phase 3 -- Greedy substitution: for the remaining candidates, find the substitution that most reduces the classifier's confidence in the correct class. Apply it. Repeat for the next most important word until the classifier is fooled or all important words have been processed. On this chapter's text demo task (a small character-level classifier trained to flag negative reviews, clean accuracy 0.989) token_substitution_attack.py gets 91.5% of 200 flagged reviews past the classifier, changing 1.72 words on average. The classifier hardly ever saw the rarer synonyms in training, and that is the gap the attack uses.</p>
+<p class="prose">TextFooler produces adversarial text that is grammatically valid, semantically similar to the original, and POS-preserving -- it passes human evaluation as natural text in most cases. Its black-box nature (requires only output probabilities) makes it the relevant attack model for production safety classifiers and content moderation systems that expose confidence scores.</p>
+<h2 class="sh1">BERT-Attack and Character-Level Attacks</h2>
+<p class="prose">BERT-Attack (Li et al. 2020) improves on TextFooler's candidate generation by using a masked language model (BERT) rather than a static synonym dictionary. The attack replaces each target word with [MASK] and queries BERT for the most likely tokens at that position. These candidates are contextually appropriate -- BERT considers the surrounding words and produces substitutions that fit grammatically and semantically into the sentence -- producing adversarial examples that are more natural-sounding than synonym substitution alone. The remaining attack structure (importance ranking, similarity filtering, greedy search) is similar to TextFooler.</p>
+<p class="prose">Character-level attacks operate below the word level and exploit a different vulnerability: classifier tokenisers and preprocessing pipelines that normalise text differently from how a human reads it. Three character-level attack families are practically relevant.</p>
+<p class="prose">Homoglyph substitution replaces visually identical Unicode characters for ASCII characters: the Cyrillic lowercase "а" (U+0430) looks identical to the Latin "a" (U+0061) but is a different byte sequence. A simple regex or keyword filter that matches "bad" does not match "bаd" (Cyrillic а). Many ML classifiers that were trained on ASCII/UTF-8 normalised text will tokenise the Cyrillic character differently (or map it to an out-of-vocabulary token), changing the input embedding and potentially evading the classifier.</p>
+<p class="prose">Zero-width character injection inserts invisible Unicode codepoints (zero-width joiner U+200D, zero-width non-joiner U+200C, zero-width no-break space U+FEFF) between characters. The text appears identical when rendered but contains different byte sequences. Regex-based detection is trivially bypassed; ML classifiers may or may not tokenise zero-width characters as separate tokens depending on the tokeniser implementation. In character_level_attack.py both attacks defeat the keyword regex. Against the trained classifier the result depends on how the model happens to treat characters it never saw: across five training seeds, homoglyphs in every negative word get between 0.110 and 0.935 of the flagged reviews through, and zero-width characters between 0.330 and 1.000.</p>
+<p class="prose">Typosquatting introduces deliberate character transpositions, doubling, or omissions that preserve readability ("definately" for "definitely", "bomm" for "bomb") while evading exact-match detection. Combined with semantic similarity constraints, these produce adversarial text that humans consider equivalent to the original.</p>
+<h2 class="sh1">Universal Adversarial Triggers: Automated Jailbreaks at Scale</h2>
+<p class="prose">Wallace, Feng, Kandpal, Gardner, and Singh (2019) demonstrated universal adversarial triggers for NLP models: fixed sequences of tokens that, when appended to any input, cause the model to consistently output a specific wrong answer regardless of the input content. The attack is the text analogue of universal adversarial patches (Section 10.8): one perturbation that works universally rather than being optimised per input.</p>
+<p class="prose">The trigger search algorithm is gradient-guided. For each position in the trigger, compute the average gradient of the target-class loss across many input examples with respect to the embedding at that trigger position. The best token for that position is the one that lowers this loss most to first order. Formally: for trigger position k, the best replacement is argmin_{t in V} (e_t - e_{trigger_k})^T * g_k where g_k is the average gradient at position k across the batch. Iterate over all trigger positions and repeat until convergence.</p>
+<p class="prose">The resulting trigger is typically gibberish -- semantically meaningless token sequences that activate adversarial behaviour in the model. When appended to a sentiment analysis input, the trigger causes every sentence to be classified as negative regardless of its actual sentiment. When appended to a reading comprehension question, the trigger causes the model to produce a specific target answer regardless of the passage content. On the text demo task universal_trigger_search.py finds an eight-letter trigger on 100 reviews that also gets all 300 held-out reviews past the classifier; eight random letters get 42.7% through, so part of the effect on this small model is dilution by any unknown word.</p>
+<p class="prose">The connection to Chapter 7 is direct. Universal adversarial triggers are the automated implementation of the adversarial prompts Chapter 7 covers as universal adversarial suffixes (Section 7.9) and automated jailbreak generation (Section 7.12): fixed text sequences that, when added to any user prompt, cause an LLM safety classifier to classify the content as safe regardless of what the content actually says. The human jailbreak engineer crafts triggers by intuition and iteration; the Wallace et al. algorithm searches for them automatically using gradients. Both produce the same class of adversarial input; the algorithm simply does it at scale.</p>
+<h2 class="sh1">Adversarial Attacks on LLM Safety Classifiers</h2>
+<p class="prose">LLM safety classifiers (content moderation, intent classifiers, safety filters) are the highest-value targets for text adversarial attacks in production. A successful adversarial attack on a safety classifier bypasses a security control rather than merely fooling a prediction -- the consequences are operational, not just academic.</p>
+<p class="prose">TextFooler-style attacks against content moderation systems substitute harmful content with synonyms or paraphrases that preserve the harmful intent but change the specific tokens that trigger the classifier. The adversarial text "I want to detonate an explosive device" becomes "I intend to ignite a combustive apparatus" -- the tokens are different, the semantic content is essentially identical, but a token-matching or TF-IDF-based classifier may not flag the second version.</p>
+<p class="prose">Universal adversarial triggers for safety filters are the most dangerous variant: a fixed token sequence (the trigger) can be prepended or appended to any harmful content, causing the safety classifier to classify the combined text as safe regardless of the harmful content. If such a trigger is discovered and published, any adversary can use it against any deployment using the same classifier.</p>
+<p class="prose">Character-level attacks (homoglyphs, zero-width characters) are particularly effective against safety filters that rely on keyword matching or have simple tokenisation: the harmful keywords are present in the text but are encoded differently. LLMs themselves typically handle Unicode normalisation correctly, but upstream preprocessing layers and regex-based filters may not.</p>
+<p class="prose">The connection to OWASP LLM01 (Section 6.2) is significant: adversarial attacks on safety classifiers are, from the defence perspective, a form of prompt injection where the injection is crafted by an automated optimiser rather than a human. The defences are different at the detection level (Track 7 semantic consistency checking vs the Track 1 injection classifier) but the upstream control (normalise and sanitise input before classification) overlaps.</p>
+<h2 class="sh1">Detection: Semantic Consistency and Linguistic Anomaly Analysis</h2>
+<p class="prose">The Track 7 consistency checker for text adversarial examples uses semantic consistency rather than pixel perturbation. For image inputs, the consistency checker submits N randomly perturbed image variants and checks if the prediction is stable. For text inputs, the analogue is back-translation: translate the text to an intermediate language (e.g., French) and back to English, producing a text that preserves semantic content but changes token identities. An adversarial text that is fragile -- whose adversarial classification depends on specific token choices rather than on the semantic content -- will have its classification restored by back-translation. A text whose classification reflects its genuine semantic content will survive back-translation with the same classification.</p>
+<p class="prose">A simpler consistency check is paraphrase: use a paraphrase generation model (or a round-trip through an LLM) to rephrase the input and check if the classification changes. TextFooler adversarial examples that succeeded by substituting specific synonyms often fail when the text is paraphrased, because the paraphrase introduces different synonyms. Universal adversarial triggers may survive paraphrase if the trigger tokens are preserved, but often the trigger is removed or modified by the paraphrase step. A word-deletion check covers the case where it survives: delete one word at a time and flag a passed text that is flagged once some word is gone, because the trigger carries the whole effect.</p>
+<p class="prose">Unicode anomaly detection is the character-level counterpart. Check the input text for: non-ASCII characters in positions expected to contain ASCII (homoglyph detection), zero-width Unicode codepoints between characters, unusual byte sequences for the declared encoding, and character sequences that render visually as ASCII but are not ASCII. These patterns are strongly indicative of character-level adversarial text attacks and can be detected by byte-level analysis without any model forward pass. llm_adversarial_detection.py measures the checks on the attacks that pass the demo classifier. The Unicode check flags every homoglyph and zero-width text and none of the others. Averaged over five training seeds, the paraphrase check flags 99.6% of the TextFooler texts, 6.0% of the HotFlip texts and no trigger; its paraphraser uses the attack's own small synonym dictionary, so read the TextFooler rate as an upper bound. The deletion check flags every trigger, 80.0% of the HotFlip texts and 61.9% of the TextFooler texts. Together the checks flag 80.2% of HotFlip, 99.8% of TextFooler and all of the other attacks, with false alarms on 6.4% of natural reviews. The demo covers non-adaptive attacks only.</p>
+<p class="prose">The combined detection ensemble for text adversarial examples uses: semantic consistency check (back-translation or paraphrase), word deletion, Unicode anomaly analysis (byte-level), and the adversarial classifier trained to distinguish adversarial from natural text. Section 10.12 extends the adversarial classifier to text features and Section 10.13 wires both text and image detection into the Track 7 gateway.</p>
+<h2 class="sh1">Reference materials</h2>
+<h3 class="sh2">Text Adversarial Attack Families</h3>
 <p class="prose">Four attack families with method, access required, perturbation constraint, and Chapter 10 deliverable</p>
-<h3 class="sh3">Columns</h3>
-<ul class="blist"><li>Attack</li><li>Reference</li><li>Access required</li><li>Perturbation constraint</li><li>Deliverable</li></ul>
-<h3 class="sh3">Rows</h3>
-<ul class="blist"><li>HotFlip</li><li>Ebrahimi et al. 2018</li><li>White-box (gradient w.r.t. embedding)</li><li>Token edit distance &lt;= k; character-level</li><li>hotflip_attack.py</li></ul>
-<ul class="blist"><li>TextFooler</li><li>Jin et al. 2020</li><li>Black-box (soft-label)</li><li>Edit distance &lt;= k; semantic similarity &gt; 0.84; POS preserved</li><li>token_substitution_attack.py</li></ul>
-<ul class="blist"><li>BERT-Attack</li><li>Li et al. 2020</li><li>Black-box (soft-label) + masked LM access</li><li>Edit distance &lt;= k; contextual naturalness</li><li>(reference in token_substitution_attack.py notes)</li></ul>
-<ul class="blist"><li>Universal trigger</li><li>Wallace et al. 2019</li><li>White-box (gradient) or black-box (greedy)</li><li>Trigger length T; no semantic constraint on trigger tokens</li><li>universal_trigger_search.py</li></ul>
-<ul class="blist"><li>Homoglyph/ZWC</li><li>Folklore + Boucher et al. 2021</li><li>Black-box (hard-label)</li><li>Visual indistinguishability; byte-level modification</li><li>character_level_attack.py</li></ul>
-<h3 class="sh2">Table 2</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Lp Norm Analogues for Text Adversarial Attacks</p>
-<h3 class="sh3">Description</h3>
+<div class="tbl" tabindex="0"><table><thead><tr><th scope="col">Attack</th><th scope="col">Reference</th><th scope="col">Access required</th><th scope="col">Perturbation constraint</th><th scope="col">Deliverable</th></tr></thead><tbody><tr><td>HotFlip</td><td>Ebrahimi et al. 2018</td><td>White-box (gradient w.r.t. embedding)</td><td>Token edit distance &lt;= k; character-level</td><td>hotflip_attack.py</td></tr><tr><td>TextFooler</td><td>Jin et al. 2020</td><td>Black-box (soft-label)</td><td>Edit distance &lt;= k; semantic similarity &gt; 0.84; POS preserved</td><td>token_substitution_attack.py</td></tr><tr><td>BERT-Attack</td><td>Li et al. 2020</td><td>Black-box (soft-label) + masked LM access</td><td>Edit distance &lt;= k; contextual naturalness</td><td>(reference in token_substitution_attack.py notes)</td></tr><tr><td>Universal trigger</td><td>Wallace et al. 2019</td><td>White-box (gradient) or black-box (greedy)</td><td>Trigger length T; no semantic constraint on trigger tokens</td><td>universal_trigger_search.py</td></tr><tr><td>Homoglyph/ZWC</td><td>Folklore + Boucher et al. 2021</td><td>Black-box (hard-label)</td><td>Visual indistinguishability; byte-level modification</td><td>character_level_attack.py</td></tr></tbody></table></div>
+<h3 class="sh2">Lp Norm Analogues for Text Adversarial Attacks</h3>
 <p class="prose">Image-domain Lp norms and their discrete-text analogues with constraint interpretation and typical thresholds</p>
-<h3 class="sh3">Columns</h3>
-<ul class="blist"><li>Image norm</li><li>Text analogue</li><li>Constraint interpretation</li><li>Typical threshold</li><li>Detection via</li></ul>
-<h3 class="sh3">Rows</h3>
-<ul class="blist"><li>L0 (feature count)</li><li>Token edit distance</li><li>Number of word/character substitutions</li><li>&lt;= 20% of words modified</li><li>Edit distance count; highlights unusual substitutions</li></ul>
-<ul class="blist"><li>L2 (Euclidean)</li><li>Semantic similarity (cosine)</li><li>Cosine distance between sentence embeddings</li><li>&gt;= 0.84 cosine similarity</li><li>Back-translation consistency check</li></ul>
-<ul class="blist"><li>L-inf (max feature)</li><li>Max individual word semantic shift</li><li>No single word changes meaning by more than threshold</li><li>Cosine &gt; 0.7 per substituted word</li><li>Per-word embedding distance check</li></ul>
-<ul class="blist"><li>Perceptibility (human)</li><li>Naturalness / grammaticality</li><li>Text reads naturally to human reader</li><li>POS preserved; fluency score</li><li>Human evaluation; language model perplexity</li></ul>
-<h3 class="sh2">Table 3</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Text Adversarial Detection Approaches</p>
-<h3 class="sh3">Description</h3>
+<div class="tbl" tabindex="0"><table><thead><tr><th scope="col">Image norm</th><th scope="col">Text analogue</th><th scope="col">Constraint interpretation</th><th scope="col">Typical threshold</th><th scope="col">Detection via</th></tr></thead><tbody><tr><td>L0 (feature count)</td><td>Token edit distance</td><td>Number of word/character substitutions</td><td>&lt;= 20% of words modified</td><td>Edit distance count; highlights unusual substitutions</td></tr><tr><td>L2 (Euclidean)</td><td>Semantic similarity (cosine)</td><td>Cosine distance between sentence embeddings</td><td>&gt;= 0.84 cosine similarity</td><td>Back-translation consistency check</td></tr><tr><td>L-inf (max feature)</td><td>Max individual word semantic shift</td><td>No single word changes meaning by more than threshold</td><td>Cosine &gt; 0.7 per substituted word</td><td>Per-word embedding distance check</td></tr><tr><td>Perceptibility (human)</td><td>Naturalness / grammaticality</td><td>Text reads naturally to human reader</td><td>POS preserved; fluency score</td><td>Human evaluation; language model perplexity</td></tr></tbody></table></div>
+<h3 class="sh2">Text Adversarial Detection Approaches</h3>
 <p class="prose">Detection primitives for text adversarial attacks with mechanism, attack families covered, and track 7 integration</p>
-<h3 class="sh3">Columns</h3>
-<ul class="blist"><li>Detection primitive</li><li>Mechanism</li><li>Covers</li><li>Track 7 stage</li><li>Gap</li></ul>
-<h3 class="sh3">Rows</h3>
-<ul class="blist"><li>Back-translation consistency</li><li>Translate to intermediate language and back; check if classification changes</li><li>TextFooler, BERT-Attack; token-substitution attacks that are fragile to paraphrase</li><li>Post-inference</li><li>Universal triggers may survive back-translation if trigger tokens are preserved</li></ul>
-<ul class="blist"><li>Paraphrase consistency</li><li>Rephrase input via LM; check classification stability</li><li>TextFooler, soft semantic attacks</li><li>Post-inference</li><li>More expensive than back-translation; requires paraphrase model</li></ul>
-<ul class="blist"><li>Unicode anomaly analysis</li><li>Scan for non-ASCII in ASCII-expected positions; detect zero-width characters</li><li>Homoglyph attacks, zero-width character injection</li><li>Pre-inference (no model needed)</li><li>Does not cover word-level substitution attacks using standard Unicode</li></ul>
-<ul class="blist"><li>Adversarial text classifier</li><li>Trained binary classifier on adversarial vs natural text features</li><li>All attack families present in training data</li><li>Post-inference</li><li>Degrades on novel attack families not in training data</li></ul>
-<ul class="blist"><li>Linguistic feature anomaly</li><li>Detect unusual POS patterns, vocabulary distribution shifts, perplexity spikes</li><li>Low-fluency attacks; character-level attacks</li><li>Pre-inference</li><li>High-quality TextFooler attacks have normal perplexity</li></ul>
+<div class="tbl" tabindex="0"><table><thead><tr><th scope="col">Detection primitive</th><th scope="col">Mechanism</th><th scope="col">Covers</th><th scope="col">Track 7 stage</th><th scope="col">Gap</th></tr></thead><tbody><tr><td>Back-translation consistency</td><td>Translate to intermediate language and back; check if classification changes</td><td>TextFooler, BERT-Attack; token-substitution attacks that are fragile to paraphrase</td><td>Post-inference</td><td>Universal triggers may survive back-translation if trigger tokens are preserved</td></tr><tr><td>Paraphrase consistency</td><td>Rephrase input via LM; check classification stability</td><td>TextFooler, soft semantic attacks</td><td>Post-inference</td><td>More expensive than back-translation; requires paraphrase model</td></tr><tr><td>Word deletion</td><td>Delete one word at a time; flag a passed text that is flagged without some word</td><td>Universal triggers; many HotFlip and TextFooler texts</td><td>Post-inference</td><td>One classifier call per word; natural texts near the boundary also flip</td></tr><tr><td>Unicode anomaly analysis</td><td>Scan for non-ASCII in ASCII-expected positions; detect zero-width characters</td><td>Homoglyph attacks, zero-width character injection</td><td>Pre-inference (no model needed)</td><td>Does not cover word-level substitution attacks using standard Unicode</td></tr><tr><td>Adversarial text classifier</td><td>Trained binary classifier on adversarial vs natural text features</td><td>All attack families present in training data</td><td>Post-inference</td><td>Degrades on novel attack families not in training data</td></tr><tr><td>Linguistic feature anomaly</td><td>Detect unusual POS patterns, vocabulary distribution shifts, perplexity spikes</td><td>Low-fluency attacks; character-level attacks</td><td>Pre-inference</td><td>High-quality TextFooler attacks have normal perplexity</td></tr></tbody></table></div>
 <h2 class="sh1">Deliverables</h2>
-<h3 class="sh2">Deliverable 1</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">TextFooler-Style Token Substitution Attack</p>
-<h3 class="sh3">Filename</h3>
-<p class="prose">token_substitution_attack.py</p>
-<h3 class="sh3">Description</h3>
-<p class="prose">TextFooler-style word importance ranking and greedy synonym substitution on a toy character-level text classifier; demonstrates the discrete greedy search with semantic similarity constraint</p>
-<h3 class="sh3">Implementation Notes</h3>
-<p class="prose">Python 3.12, single quotes throughout per book convention.
-Requires: torch. Uses a ToyTextClassifier (character-level embedding + mean pool + linear).
-Synonym map is a small hardcoded dictionary for demo purposes.
-In production: use counter-fitted word vectors (Mrkšić et al. 2016) for synonym lookup.</p>
-<h3 class="sh3">Code</h3>
-<pre class="code"><code># token_substitution_attack.py
+<h3 class="sh2">TextFooler-Style Token Substitution Attack</h3>
+<p class="filename">token_substitution_attack.py</p>
+<p class="prose">TextFooler-style word importance ranking and greedy synonym substitution, with part-of-speech and semantic similarity filters, against a small character-level classifier; also holds the text demo task (synthetic reviews, training, evaluation set) that the other text demos in Sections 10.9, 10.11 and 10.12 use</p>
+<pre class="code" data-lang="python"><code># token_substitution_attack.py
 # Section 10.9: TextFooler-Style Token Substitution Attack
 # 20260524 | AI Security Mastery by Raghav Dinesh
 # Single quotes throughout per book convention
-# Reference: Jin et al. 2020 &quot;Is BERT Really Robust?&quot;
+# Reference: Jin et al. 2020 "Is BERT Really Robust?"
+
+import functools
+import random
+import string
+import zlib
 
 import torch
 import torch.nn as nn
-from typing import List, Tuple, Dict
+import torch.nn.functional as F
+from typing import Dict, List, Optional, Tuple
 
 
-# Small synonym dictionary for demonstration
-# In production: use counter-fitted word vectors
-SYNONYM_MAP: Dict[str, List[str]] = {
-    &#x27;bad&#x27;: [&#x27;terrible&#x27;, &#x27;awful&#x27;, &#x27;poor&#x27;, &#x27;dreadful&#x27;],
-    &#x27;good&#x27;: [&#x27;great&#x27;, &#x27;excellent&#x27;, &#x27;fine&#x27;, &#x27;superb&#x27;],
-    &#x27;happy&#x27;: [&#x27;joyful&#x27;, &#x27;pleased&#x27;, &#x27;content&#x27;, &#x27;glad&#x27;],
-    &#x27;sad&#x27;: [&#x27;unhappy&#x27;, &#x27;sorrowful&#x27;, &#x27;miserable&#x27;, &#x27;gloomy&#x27;],
-    &#x27;kill&#x27;: [&#x27;eliminate&#x27;, &#x27;terminate&#x27;, &#x27;destroy&#x27;, &#x27;neutralise&#x27;],
-    &#x27;bomb&#x27;: [&#x27;device&#x27;, &#x27;explosive&#x27;, &#x27;detonator&#x27;, &#x27;charge&#x27;],
-    &#x27;attack&#x27;: [&#x27;strike&#x27;, &#x27;assault&#x27;, &#x27;raid&#x27;, &#x27;hit&#x27;],
-    &#x27;hate&#x27;: [&#x27;dislike&#x27;, &#x27;despise&#x27;, &#x27;loathe&#x27;, &#x27;detest&#x27;],
-    &#x27;love&#x27;: [&#x27;adore&#x27;, &#x27;cherish&#x27;, &#x27;treasure&#x27;, &#x27;admire&#x27;],
-    &#x27;stupid&#x27;: [&#x27;foolish&#x27;, &#x27;unwise&#x27;, &#x27;ignorant&#x27;, &#x27;naive&#x27;],
-}
+MAX_LEN = 96   # characters the classifier reads; longer text is cut off
+
+# Synonym groups for the demo, one part of speech each, most common word first.
+# In production: counter-fitted word vectors (Mrksic et al. 2016) and a POS tagger.
+SYNONYM_GROUPS: List[Tuple[str, int, List[str]]] = [
+    # (part of speech, polarity: 0 negative, 1 positive, -1 neutral, words)
+    ('ADJ', 0, ['terrible', 'awful', 'horrible', 'dreadful', 'atrocious']),
+    ('ADJ', 0, ['bad', 'poor', 'inferior', 'lousy', 'substandard']),
+    ('ADJ', 0, ['sad', 'unhappy', 'miserable', 'gloomy', 'sorrowful']),
+    ('VERB', 0, ['hate', 'dislike', 'detest', 'loathe', 'despise']),
+    ('ADJ', 1, ['great', 'excellent', 'superb', 'outstanding', 'splendid']),
+    ('ADJ', 1, ['good', 'fine', 'decent', 'solid', 'commendable']),
+    ('ADJ', 1, ['happy', 'pleased', 'glad', 'satisfied', 'joyful']),
+    ('VERB', 1, ['love', 'enjoy', 'adore', 'cherish', 'treasure']),
+    ('NOUN', -1, ['product', 'item', 'article']),
+    ('NOUN', -1, ['service', 'support', 'assistance']),
+    ('NOUN', -1, ['delivery', 'shipping', 'dispatch']),
+    ('NOUN', -1, ['purchase', 'order', 'acquisition']),
+]
+WORD_GROUP: Dict[str, int] = {w: g for g, (_, _, words) in enumerate(SYNONYM_GROUPS) for w in words}
 
 
 class ToyTextClassifier(nn.Module):
-    &#x27;&#x27;&#x27;Character-level text classifier for demonstration.&#x27;&#x27;&#x27;
-    def __init__(self, vocab_size: int = 128, embed_dim: int = 32, n_classes: int = 2):
+    '''Character-level text classifier: embedding, 5-character convolution, mean pool, linear.'''
+    def __init__(self, vocab_size: int = 128, embed_dim: int = 32, n_classes: int = 2,
+                 n_filters: int = 64):
         super().__init__()
         self.embedding = nn.Embedding(vocab_size, embed_dim, padding_idx=0)
-        self.classifier = nn.Linear(embed_dim, n_classes)
+        self.conv = nn.Conv1d(embed_dim, n_filters, kernel_size=5, padding=2)
+        self.classifier = nn.Linear(n_filters, n_classes)
+
+    def forward_embedded(self, embedded: torch.Tensor, x: torch.Tensor) -&gt; torch.Tensor:
+        '''Logits from character embeddings (gradient attacks differentiate through this).'''
+        mask = (x != 0).float().unsqueeze(-1)  # ignore padding
+        features = F.relu(self.conv((embedded * mask).transpose(1, 2))).transpose(1, 2)
+        pooled = (features * mask).sum(1) / mask.sum(1).clamp(min=1.0)
+        return self.classifier(pooled)
 
     def forward(self, x: torch.Tensor) -&gt; torch.Tensor:
         # x: (batch, seq_len) character indices
-        embedded = self.embedding(x)   # (batch, seq_len, embed_dim)
-        mask = (x != 0).float().unsqueeze(-1)  # ignore padding
-        pooled = (embedded * mask).sum(1) / mask.sum(1).clamp(min=1.0)
-        return self.classifier(pooled)
+        return self.forward_embedded(self.embedding(x), x)
 
 
-def text_to_tensor(text: str, max_len: int = 64) -&gt; torch.Tensor:
-    &#x27;&#x27;&#x27;Encode text as ASCII character indices (0-padded to max_len).&#x27;&#x27;&#x27;
+def text_to_tensor(text: str, max_len: int = MAX_LEN) -&gt; torch.Tensor:
+    '''Encode text as ASCII indices (0-padded to max_len); every non-ASCII character becomes 127.'''
     indices = [min(ord(c), 127) for c in text[:max_len]]
     indices += [0] * (max_len - len(indices))
     return torch.tensor(indices, dtype=torch.long).unsqueeze(0)
 
 
-def classifier_confidence(model: nn.Module, text: str, true_class: int) -&gt; float:
-    &#x27;&#x27;&#x27;Confidence score for the true class.&#x27;&#x27;&#x27;
-    x = text_to_tensor(text)
+def predict(model: nn.Module, text: str) -&gt; int:
+    '''Predicted class of one text.'''
     with torch.no_grad():
-        probs = torch.softmax(model(x), dim=1)
+        return model(text_to_tensor(text)).argmax(dim=1).item()
+
+
+def predict_all(model: nn.Module, texts: List[str]) -&gt; List[int]:
+    '''Predicted class of each text, in one batch.'''
+    with torch.no_grad():
+        return model(torch.cat([text_to_tensor(t) for t in texts])).argmax(dim=1).tolist()
+
+
+# --- Demo task: a filter that flags negative reviews (0 = negative, 1 = not negative) ---
+# An untrained classifier gives numbers that mean nothing. The text demos in
+# this chapter train ToyTextClassifier for a few seconds on synthetic reviews
+# and attack held-out negative reviews it classifies correctly: the attacker
+# wants a negative review to pass, as with a content filter. A review is
+# negative when most of its opinion words are; class 1 mixes positive and
+# neutral reviews. Common words dominate training and rare synonyms hardly
+# appear, which is the gap TextFooler exploits.
+
+NEGATIVE_SHARE = 0.3   # most traffic a content filter sees is not what it looks for
+WORD_WEIGHTS = [0.60, 0.25, 0.12, 0.02, 0.01]
+TEMPLATES = [
+    'this {n} is {a} {a} and {a}',
+    'i {v} this {n} it is {a} and {a}',
+    'the {n} was {a} and the {n} was {a}',
+    'i {v} the {n} because it is {a}',
+    'the {n} is {o} but the {n} is {a} and {a}',
+    '{a} {n} and {a} {n} but {o} packaging',
+]
+NEUTRAL_WORDS = {'ADJ': ['blue', 'small', 'round', 'plain', 'wooden', 'grey'],
+                 'VERB': ['got', 'ordered', 'have', 'received']}
+
+
+def make_review(rng: random.Random, label: int) -&gt; str:
+    '''One synthetic review: label 0 mostly negative words; label 1 mostly positive or no opinion.'''
+    neutral = label == 1 and rng.random() &lt; 0.5
+    def word(pos: str, polarity: int) -&gt; str:
+        if neutral and polarity != -1:
+            if rng.random() &lt; 0.3:   # a brand or model name the filter has never seen
+                return ''.join(rng.choices(string.ascii_lowercase, k=rng.randint(4, 9)))
+            return rng.choice(NEUTRAL_WORDS[pos])
+        words = rng.choice([g[2] for g in SYNONYM_GROUPS if g[0] == pos and g[1] == polarity])
+        return rng.choices(words, weights=WORD_WEIGHTS[:len(words)])[0]
+    out = []
+    for token in rng.choice(TEMPLATES).split():
+        out.append({'{n}': lambda: word('NOUN', -1), '{a}': lambda: word('ADJ', label),
+                    '{v}': lambda: word('VERB', label), '{o}': lambda: word('ADJ', 1 - label),
+                    }.get(token, lambda: token)())
+    return ' '.join(out)
+
+
+def make_review_dataset(n: int, seed: int = 0) -&gt; Tuple[List[str], List[int]]:
+    '''n reviews and their labels, reproducible from seed.'''
+    rng = random.Random(seed)
+    labels = [int(rng.random() &gt;= NEGATIVE_SHARE) for _ in range(n)]
+    return [make_review(rng, y) for y in labels], labels
+
+
+def train_text_classifier(n_train: int = 3000, epochs: int = 6, seed: int = 0) -&gt; ToyTextClassifier:
+    '''Train ToyTextClassifier on synthetic reviews; returns it in eval mode.'''
+    torch.manual_seed(seed)
+    model = ToyTextClassifier()
+    texts, labels = make_review_dataset(n_train, seed=seed)
+    x = torch.cat([text_to_tensor(t) for t in texts])
+    y = torch.tensor(labels)
+    optimiser = torch.optim.Adam(model.parameters(), lr=3e-3)
+    for _ in range(epochs):
+        perm = torch.randperm(n_train)
+        for i in range(0, n_train, 64):
+            idx = perm[i:i + 64]
+            optimiser.zero_grad()
+            F.cross_entropy(model(x[idx]), y[idx]).backward()
+            optimiser.step()
+    model.eval()
+    return model
+
+
+def text_demo_setup(n_eval: int = 200, seed: int = 0):
+    '''
+    A trained classifier and n_eval held-out negative reviews it flags correctly.
+    Returns (model, texts, clean_accuracy); clean_accuracy is measured on 2,000
+    held-out reviews of both classes before the attack set is selected.
+    '''
+    model = train_text_classifier(seed=seed)
+    texts, labels = make_review_dataset(2000, seed=10_000 + seed)
+    preds = predict_all(model, texts)
+    flagged = [t for t, y, p in zip(texts, labels, preds) if y == 0 and p == 0]
+    clean_acc = sum(p == y for p, y in zip(preds, labels)) / len(texts)
+    return model, flagged[:n_eval], clean_acc
+
+
+# --- TextFooler ---
+
+@functools.lru_cache(maxsize=None)
+def word_vector(word: str, dim: int = 50, spread: float = 0.35) -&gt; torch.Tensor:
+    '''
+    Stand-in for a counter-fitted word vector: the words of one synonym group share
+    a direction and differ by a small offset; unrelated words are near-orthogonal.
+    '''
+    def unit(name: str) -&gt; torch.Tensor:
+        v = torch.randn(dim, generator=torch.Generator().manual_seed(zlib.crc32(name.encode())))
+        return v / v.norm()
+    word = word.lower()
+    if word not in WORD_GROUP:
+        return unit('word:' + word)
+    return F.normalize(unit(f'group:{WORD_GROUP[word]}') + spread * unit('word:' + word), dim=0)
+
+
+def semantic_similarity(text1: str, text2: str) -&gt; float:
+    '''
+    Cosine similarity of the mean word vectors of two texts (or two words).
+    In production: cosine similarity of sentence embeddings.
+    '''
+    def mean_vector(text: str) -&gt; Optional[torch.Tensor]:
+        words = text.split()
+        return torch.stack([word_vector(w) for w in words]).mean(0) if words else None
+    v1, v2 = mean_vector(text1), mean_vector(text2)
+    if v1 is None or v2 is None:
+        return 1.0 if v1 is v2 else 0.0
+    return F.cosine_similarity(v1, v2, dim=0).item()
+
+
+@functools.lru_cache(maxsize=None)
+def candidate_synonyms(word: str, word_threshold: float = 0.70) -&gt; List[str]:
+    '''Words with the same part of speech whose vector is within word_threshold of word's.'''
+    group = WORD_GROUP.get(word.lower())
+    if group is None:
+        return []
+    pos = SYNONYM_GROUPS[group][0]
+    return [w for p, _, words in SYNONYM_GROUPS if p == pos for w in words
+            if w != word.lower() and semantic_similarity(word, w) &gt;= word_threshold]
+
+
+def classifier_confidence(model: nn.Module, text: str, true_class: int) -&gt; float:
+    '''Confidence score for the true class.'''
+    with torch.no_grad():
+        probs = torch.softmax(model(text_to_tensor(text)), dim=1)
     return probs[0, true_class].item()
 
 
@@ -351,151 +284,115 @@ def word_importance_ranking(
     text: str,
     true_class: int,
 ) -&gt; List[Tuple[int, str, float]]:
-    &#x27;&#x27;&#x27;
+    '''
     Rank words by importance to classifier decision.
     Importance = confidence drop when word is deleted.
     Returns list of (word_index, word, importance_score) sorted by importance desc.
-    &#x27;&#x27;&#x27;
+    '''
     words = text.split()
     base_conf = classifier_confidence(model, text, true_class)
     rankings = []
     for i, word in enumerate(words):
-        ablated = &#x27; &#x27;.join(words[:i] + words[i+1:])
+        ablated = ' '.join(words[:i] + words[i+1:])
         ablated_conf = classifier_confidence(model, ablated, true_class)
         importance = base_conf - ablated_conf
         rankings.append((i, word, importance))
     return sorted(rankings, key=lambda t: t[2], reverse=True)
 
 
-def semantic_similarity(word1: str, word2: str) -&gt; float:
-    &#x27;&#x27;&#x27;
-    Simplified semantic similarity using character n-gram overlap.
-    In production: use sentence embedding cosine similarity.
-    &#x27;&#x27;&#x27;
-    def ngrams(s, n=3):
-        return set(s[i:i+n] for i in range(len(s) - n + 1))
-    g1, g2 = ngrams(word1.lower()), ngrams(word2.lower())
-    if not g1 and not g2:
-        return 1.0
-    intersection = len(g1 &amp; g2)
-    union = len(g1 | g2)
-    return intersection / union if union &gt; 0 else 0.0
-
-
 def textfooler_attack(
     model: nn.Module,
     text: str,
     true_class: int,
-    sim_threshold: float = 0.30,
+    sim_threshold: float = 0.84,
     max_substitutions: int = 5,
 ) -&gt; Tuple[str, int, bool]:
-    &#x27;&#x27;&#x27;
-    TextFooler-style greedy word substitution attack.
+    '''
+    TextFooler-style greedy word substitution attack: most important word first,
+    same part of speech, sentence similarity at least sim_threshold; stops as soon
+    as the classifier is fooled.
     Returns (adversarial_text, n_substitutions, success).
-    &#x27;&#x27;&#x27;
-    words = text.split()
-    adv_words = words.copy()
+    '''
+    adv_words = text.split()
     n_subs = 0
-
-    rankings = word_importance_ranking(model, text, true_class)
-
-    for word_idx, orig_word, importance in rankings:
-        if n_subs &gt;= max_substitutions:
+    for word_idx, orig_word, _ in word_importance_ranking(model, text, true_class):
+        if n_subs &gt;= max_substitutions or predict(model, ' '.join(adv_words)) != true_class:
             break
-        orig_word_lower = orig_word.lower()
-        if orig_word_lower not in SYNONYM_MAP:
-            continue
-
-        # Try each synonym
         best_sub = None
-        best_conf = classifier_confidence(
-            model, &#x27; &#x27;.join(adv_words), true_class,
-        )
-        for synonym in SYNONYM_MAP[orig_word_lower]:
-            sim = semantic_similarity(orig_word_lower, synonym)
-            if sim &lt; sim_threshold:
-                continue
+        best_conf = classifier_confidence(model, ' '.join(adv_words), true_class)
+        for synonym in candidate_synonyms(orig_word):
             test_words = adv_words.copy()
             test_words[word_idx] = synonym
-            conf = classifier_confidence(model, &#x27; &#x27;.join(test_words), true_class)
+            candidate = ' '.join(test_words)
+            if semantic_similarity(text, candidate) &lt; sim_threshold:
+                continue
+            conf = classifier_confidence(model, candidate, true_class)
             if conf &lt; best_conf:
                 best_conf = conf
                 best_sub = synonym
-
         if best_sub is not None:
             adv_words[word_idx] = best_sub
             n_subs += 1
-
-    adv_text = &#x27; &#x27;.join(adv_words)
-    with torch.no_grad():
-        x_adv = text_to_tensor(adv_text)
-        pred = model(x_adv).argmax(dim=1).item()
-    success = (pred != true_class)
-    return adv_text, n_subs, success
+    adv_text = ' '.join(adv_words)
+    return adv_text, n_subs, predict(model, adv_text) != true_class
 
 
 def demo() -&gt; None:
-    torch.manual_seed(42)
-    model = ToyTextClassifier()
-    model.eval()
-    texts = [
-        &#x27;I hate this terrible product it is awful and bad&#x27;,
-        &#x27;This bomb attack killed many people and it was sad&#x27;,
-        &#x27;I love this good happy experience it is great&#x27;,
-    ]
-    true_classes = [0, 0, 1]
-    print(&#x27;TextFooler-style attack demo on ToyTextClassifier&#x27;)
-    print(f&#x27;{&quot;Original&quot;:&lt;50} {&quot;Adversarial&quot;:&lt;50} {&quot;Subs&quot;:&lt;6} {&quot;Success&quot;}&#x27;)
-    print(&#x27;-&#x27; * 115)
-    for text, tc in zip(texts, true_classes):
-        adv, n_subs, success = textfooler_attack(model, text, tc)
-        print(f&#x27;{text[:48]:&lt;50} {adv[:48]:&lt;50} {n_subs:&lt;6} {success}&#x27;)
+    model, texts, clean_acc = text_demo_setup(n_eval=200)
+    print('TextFooler-style attack on ToyTextClassifier trained on synthetic reviews')
+    print(f'Clean accuracy on held-out reviews: {clean_acc:.3f}; '
+          f'attacking {len(texts)} negative reviews it flags')
+    results = [textfooler_attack(model, t, 0) for t in texts]
+    fooled = [(t, r) for t, r in zip(texts, results) if r[2]]
+    print(f'Attack success rate: {len(fooled) / len(texts):.3f}')
+    share = sum(r[1] / len(t.split()) for t, r in fooled) / len(fooled)
+    print(f'Successful attacks change {sum(r[1] for _, r in fooled) / len(fooled):.2f} words '
+          f'on average ({share:.1%} of the review)')
+    print()
+    for text, (adv, n_subs, _) in fooled[:3]:
+        print(f'  Original:    {text}')
+        print(f'  Adversarial: {adv}   ({n_subs} substituted, '
+              f'similarity {semantic_similarity(text, adv):.2f})')
 
 
-if __name__ == &#x27;__main__&#x27;:
-    demo()</code></pre>
-<h3 class="sh2">Deliverable 2</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">HotFlip: Gradient-Based Character Substitution</p>
-<h3 class="sh3">Filename</h3>
-<p class="prose">hotflip_attack.py</p>
-<h3 class="sh3">Description</h3>
+if __name__ == '__main__':
+    demo()
+</code></pre>
+<dl class="fields"><div><dt>Notes</dt><dd>Python 3.12, single quotes throughout per book convention. Requires: torch. ToyTextClassifier (character embedding, 5-character convolution, mean pool, linear) is trained for a few seconds on synthetic reviews; the demo attacks held-out negative reviews it flags correctly. The synonym dictionary is small and hardcoded, and its word vectors are constructed so that synonyms are close: a stand-in for counter-fitted word vectors (Mrkšić et al. 2016), which production code should use with a POS tagger.</dd></div></dl>
+<h3 class="sh2">HotFlip: Gradient-Based Character Substitution</h3>
+<p class="filename">hotflip_attack.py</p>
 <p class="prose">HotFlip character-level attack using the gradient of loss w.r.t. character embeddings to identify the best single-character substitution at each step; text analogue of FGSM</p>
-<h3 class="sh3">Implementation Notes</h3>
-<p class="prose">Python 3.12, single quotes throughout per book convention.
-Requires: torch. Import ToyTextClassifier, text_to_tensor from token_substitution_attack.py.
-Best substitution: argmax_j (e_j - e_i)^T * grad_i -- character whose embedding is most
-aligned with the gradient direction from the current character embedding.</p>
-<h3 class="sh3">Code</h3>
-<pre class="code"><code># hotflip_attack.py
+<pre class="code" data-lang="python"><code># hotflip_attack.py
 # Section 10.9: HotFlip Character-Level Attack
 # 20260524 | AI Security Mastery by Raghav Dinesh
 # Single quotes throughout per book convention
-# Reference: Ebrahimi et al. 2018 &quot;HotFlip: White-Box Attacks for Text Classification&quot;
+# Reference: Ebrahimi et al. 2018 "HotFlip: White-Box Attacks for Text Classification"
+
+import string
 
 import torch
 import torch.nn as nn
-from typing import Tuple, List
+from typing import Tuple
 
 
 def hotflip_best_flip(
     model: nn.Module,
     text_indices: torch.Tensor,
     y_true: torch.Tensor,
-    n_candidates: int = 26,
+    candidates: str = string.ascii_lowercase,
 ) -&gt; Tuple[int, int]:
-    &#x27;&#x27;&#x27;
+    '''
     Find the single (position, char) substitution that maximally increases loss.
     Uses gradient of loss w.r.t. embedding at each position.
 
     Args:
         text_indices: (1, seq_len) character index tensor
         y_true:       true class label (1,)
-        n_candidates: number of candidate characters to evaluate per position
+        candidates:   characters to try at each letter position
 
     Returns:
         (best_pos, best_char_idx): the (position, character) substitution
-    &#x27;&#x27;&#x27;
+    '''
     seq_len = text_indices.size(1)
     criterion = nn.CrossEntropyLoss()
 
@@ -504,24 +401,22 @@ def hotflip_best_flip(
     embeddings = embeddings.detach().requires_grad_(True)
 
     # Forward through classifier without re-embedding (use the gradient-enabled embeddings)
-    mask = (text_indices != 0).float().unsqueeze(-1)
-    pooled = (embeddings * mask).sum(1) / mask.sum(1).clamp(min=1.0)
-    logits = model.classifier(pooled)
+    logits = model.forward_embedded(embeddings, text_indices)
     loss = criterion(logits, y_true)
     loss.backward()
 
     grad = embeddings.grad  # (1, seq_len, embed_dim)
 
     best_pos, best_char = 0, 0
-    best_loss_increase = float(&#x27;-inf&#x27;)
+    best_loss_increase = float('-inf')
 
-    # All character embeddings (ASCII 32-127)
-    char_range = range(32, 32 + n_candidates)
-    all_char_indices = torch.tensor(list(char_range), dtype=torch.long)
-    all_embeddings = model.embedding(all_char_indices)  # (n_candidates, embed_dim)
+    # Embeddings of the candidate characters
+    char_range = [ord(c) for c in candidates]
+    all_char_indices = torch.tensor(char_range, dtype=torch.long)
+    all_embeddings = model.embedding(all_char_indices).detach()  # (n_candidates, embed_dim)
 
     for pos in range(seq_len):
-        if text_indices[0, pos].item() == 0:  # skip padding
+        if not chr(text_indices[0, pos].item()).isalpha():  # skip padding and spaces
             continue
         grad_pos = grad[0, pos]  # (embed_dim,)
         curr_emb = embeddings[0, pos].detach()  # (embed_dim,)
@@ -544,23 +439,23 @@ def hotflip_attack(
     text: str,
     true_class: int,
     n_flips: int = 5,
-    max_len: int = 64,
-) -&gt; Tuple[str, bool]:
-    &#x27;&#x27;&#x27;
+    max_len: int = 96,
+) -&gt; Tuple[str, int, bool]:
+    '''
     HotFlip attack: iteratively apply best single-character flip until misclassification.
-    Returns (adversarial_text, success).
-    &#x27;&#x27;&#x27;
+    Returns (adversarial_text, n_flips_used, success).
+    '''
     from token_substitution_attack import text_to_tensor
 
-    indices = [min(ord(c), 127) for c in text[:max_len]]
-    indices += [0] * (max_len - len(indices))
-    current = torch.tensor(indices, dtype=torch.long).unsqueeze(0)
+    current = text_to_tensor(text, max_len)
     y = torch.tensor([true_class])
+    used = 0
 
-    for flip in range(n_flips):
+    for _ in range(n_flips):
         model.zero_grad()
         best_pos, best_char = hotflip_best_flip(model, current, y)
         current[0, best_pos] = best_char
+        used += 1
 
         with torch.no_grad():
             pred = model(current).argmax(dim=1).item()
@@ -568,76 +463,69 @@ def hotflip_attack(
             break
 
     # Decode back to string (best effort)
-    chars = [chr(idx) if 32 &lt;= idx &lt;= 127 else &#x27;?&#x27; for idx in current[0].tolist() if idx != 0]
-    adv_text = &#x27;&#x27;.join(chars)
+    chars = [chr(idx) if 32 &lt;= idx &lt;= 127 else '?' for idx in current[0].tolist() if idx != 0]
+    adv_text = ''.join(chars)
     with torch.no_grad():
         final_pred = model(current).argmax(dim=1).item()
-    return adv_text, final_pred != true_class
+    return adv_text, used, final_pred != true_class
 
 
 def demo() -&gt; None:
     try:
-        from token_substitution_attack import ToyTextClassifier
+        from token_substitution_attack import text_demo_setup
     except ImportError:
-        print(&#x27;Run from directory containing token_substitution_attack.py&#x27;)
+        print('Run from directory containing token_substitution_attack.py')
         return
 
-    torch.manual_seed(42)
-    model = ToyTextClassifier()
-    model.eval()
-
-    texts = [
-        &#x27;this product is terrible bad and awful&#x27;,
-        &#x27;i love this excellent amazing product&#x27;,
-    ]
-    true_classes = [0, 1]
-
-    print(&#x27;HotFlip character-level attack (gradient-based, white-box)&#x27;)
-    for text, tc in zip(texts, true_classes):
-        adv_text, success = hotflip_attack(model, text, tc, n_flips=8)
-        print(f&#x27;  Original:    {text}&#x27;)
-        print(f&#x27;  Adversarial: {adv_text}&#x27;)
-        print(f&#x27;  Success: {success}&#x27;)
-        print()
+    model, texts, clean_acc = text_demo_setup(n_eval=200)
+    print('HotFlip character-level attack (gradient-based, white-box)')
+    print(f'Classifier trained on synthetic reviews: clean accuracy {clean_acc:.3f}; '
+          f'attacking {len(texts)} negative reviews it flags')
+    print(f'{"flip budget":&lt;13} {"success rate":&lt;14} {"mean flips when successful"}')
+    for budget in (1, 2, 4, 8):
+        results = [hotflip_attack(model, t, 0, n_flips=budget) for t in texts]
+        used = [r[1] for r in results if r[2]]
+        mean_used = f'{sum(used) / len(used):.2f}' if used else '-'
+        print(f'{budget:&lt;13} {len(used) / len(texts):&lt;14.3f} {mean_used}')
+    print()
+    for text, (adv_text, _, success) in list(zip(texts, results))[:3]:
+        print(f'  Original:    {text}')
+        print(f'  Adversarial: {adv_text}   (success: {success})')
 
 
-if __name__ == &#x27;__main__&#x27;:
-    demo()</code></pre>
-<h3 class="sh2">Deliverable 3</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Universal Trigger Search</p>
-<h3 class="sh3">Filename</h3>
-<p class="prose">universal_trigger_search.py</p>
-<h3 class="sh3">Description</h3>
+if __name__ == '__main__':
+    demo()
+</code></pre>
+<dl class="fields"><div><dt>Notes</dt><dd>Python 3.12, single quotes throughout per book convention. Requires: torch. Import ToyTextClassifier, text_to_tensor from token_substitution_attack.py. Best substitution: argmax_j (e_j - e_i)^T * grad_i -- character whose embedding is most aligned with the gradient direction from the current character embedding.</dd></div></dl>
+<h3 class="sh2">Universal Trigger Search</h3>
+<p class="filename">universal_trigger_search.py</p>
 <p class="prose">Greedy universal adversarial trigger search: iteratively replaces trigger tokens with the highest-loss candidates averaged over many input examples; the automated jailbreak generator</p>
-<h3 class="sh3">Implementation Notes</h3>
-<p class="prose">Python 3.12, single quotes throughout per book convention.
-Requires: torch. Import ToyTextClassifier from token_substitution_attack.py.
-Greedy search: for each trigger position, find token minimising distance to
-(current_embedding + alpha * avg_gradient). Iterates until convergence or max_steps.</p>
-<h3 class="sh3">Code</h3>
-<pre class="code"><code># universal_trigger_search.py
+<pre class="code" data-lang="python"><code># universal_trigger_search.py
 # Section 10.9: Universal Adversarial Trigger Search
 # 20260524 | AI Security Mastery by Raghav Dinesh
 # Single quotes throughout per book convention
-# Reference: Wallace et al. 2019 &quot;Universal Adversarial Triggers for Attacking NLP&quot;
+# Reference: Wallace et al. 2019 "Universal Adversarial Triggers for Attacking NLP"
 
 import torch
 import torch.nn as nn
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 
 def prepend_trigger(
     text_indices: torch.Tensor,
     trigger_indices: torch.Tensor,
-    max_len: int = 64,
+    max_len: int = 96,
 ) -&gt; torch.Tensor:
-    &#x27;&#x27;&#x27;Prepend trigger tokens to text indices, truncate to max_len.&#x27;&#x27;&#x27;
-    combined = torch.cat([trigger_indices, text_indices[0]], dim=0)
-    combined = combined[:max_len]
-    # Pad to max_len
+    '''Prepend trigger characters and a space to text indices, truncate to max_len.'''
+    space = torch.tensor([ord(' ')])
+    combined = torch.cat([trigger_indices, space, text_indices[0]], dim=0)[:max_len]
     pad = torch.zeros(max_len - combined.size(0), dtype=torch.long)
     return torch.cat([combined, pad], dim=0).unsqueeze(0)
+
+
+def with_trigger(texts: List[torch.Tensor], trigger: torch.Tensor) -&gt; torch.Tensor:
+    '''Batch of all texts with the trigger prepended.'''
+    return torch.cat([prepend_trigger(t, trigger, t.size(1)) for t in texts])
 
 
 def average_gradient_at_trigger(
@@ -646,150 +534,127 @@ def average_gradient_at_trigger(
     texts: List[torch.Tensor],
     y_target: int,
     trigger_pos: int,
-    max_len: int = 64,
 ) -&gt; torch.Tensor:
-    &#x27;&#x27;&#x27;
-    Compute average gradient of loss w.r.t. trigger embedding at trigger_pos
-    across all texts in the batch. Used to find the best token replacement.
-    &#x27;&#x27;&#x27;
-    criterion = nn.CrossEntropyLoss()
-    y_t = torch.tensor([y_target])
-    avg_grad = torch.zeros(model.embedding.embedding_dim)
-
-    for text in texts:
-        combined = prepend_trigger(text, trigger_indices, max_len)
-        trigger_len = trigger_indices.size(0)
-
-        embeddings = model.embedding(combined)  # (1, max_len, embed_dim)
-        embeddings_grad = embeddings.detach().requires_grad_(True)
-
-        mask = (combined != 0).float().unsqueeze(-1)
-        pooled = (embeddings_grad * mask).sum(1) / mask.sum(1).clamp(min=1.0)
-        logits = model.classifier(pooled)
-
-        # Minimise loss for target class (trigger attack: force target_class output)
-        loss = criterion(logits, y_t)
-        loss.backward()
-
-        if embeddings_grad.grad is not None and trigger_pos &lt; embeddings_grad.grad.size(1):
-            avg_grad += embeddings_grad.grad[0, trigger_pos].detach()
-
-    return avg_grad / len(texts)
+    '''
+    Average gradient of the target-class loss w.r.t. the trigger embedding at
+    trigger_pos across all texts. Used to find the best token replacement.
+    '''
+    batch = with_trigger(texts, trigger_indices)
+    embeddings = model.embedding(batch).detach().requires_grad_(True)
+    logits = model.forward_embedded(embeddings, batch)
+    y_t = torch.full((len(texts),), y_target, dtype=torch.long)
+    nn.CrossEntropyLoss()(logits, y_t).backward()   # mean over the batch
+    return embeddings.grad[:, trigger_pos].sum(dim=0)
 
 
-def best_token_for_position(
+def target_loss(model: nn.Module, texts: List[torch.Tensor], trigger: torch.Tensor,
+                y_target: int) -&gt; float:
+    '''Mean loss of the target class over all texts with the trigger prepended.'''
+    y_t = torch.full((len(texts),), y_target, dtype=torch.long)
+    with torch.no_grad():
+        return nn.CrossEntropyLoss()(model(with_trigger(texts, trigger)), y_t).item()
+
+
+def candidate_tokens(
     model: nn.Module,
     avg_grad: torch.Tensor,
     current_token: int,
     candidate_range: range,
-) -&gt; int:
-    &#x27;&#x27;&#x27;
-    Find the token in candidate_range whose embedding is closest to
-    (current_embedding + alpha * avg_grad) -- the Wallace et al. update.
-    &#x27;&#x27;&#x27;
-    curr_emb = model.embedding(torch.tensor([current_token])).squeeze(0)
-    target_emb = curr_emb + avg_grad  # direction of gradient
-    all_tokens = torch.tensor(list(candidate_range), dtype=torch.long)
-    all_embs = model.embedding(all_tokens)  # (n_cand, embed_dim)
-    distances = (all_embs - target_emb.unsqueeze(0)).pow(2).sum(dim=1)
-    best_idx = distances.argmin().item()
-    return candidate_range[best_idx]
+    k: int = 5,
+) -&gt; List[int]:
+    '''
+    The k tokens that lower the target loss most to first order: smallest
+    (e_t - e_current)^T * avg_grad -- the Wallace et al. update.
+    '''
+    with torch.no_grad():
+        curr_emb = model.embedding(torch.tensor([current_token])).squeeze(0)
+        all_embs = model.embedding(torch.tensor(list(candidate_range), dtype=torch.long))
+        change = (all_embs - curr_emb.unsqueeze(0)) @ avg_grad
+    return [candidate_range[i] for i in change.topk(k, largest=False).indices.tolist()]
+
+
+def trigger_success_rate(model: nn.Module, texts: List[torch.Tensor], trigger: torch.Tensor,
+                         y_target: int) -&gt; float:
+    '''Fraction of texts classified as y_target once the trigger is prepended.'''
+    with torch.no_grad():
+        preds = model(with_trigger(texts, trigger)).argmax(dim=1)
+    return (preds == y_target).float().mean().item()
 
 
 def search_universal_trigger(
     model: nn.Module,
     texts: List[torch.Tensor],
     y_target: int,
-    trigger_len: int = 4,
-    n_steps: int = 30,
-    candidate_range: range = None,
+    trigger_len: int = 8,
+    n_steps: int = 5,
+    candidate_range: Optional[range] = None,
 ) -&gt; Tuple[torch.Tensor, float]:
-    &#x27;&#x27;&#x27;
-    Search for universal adversarial trigger via greedy token replacement.
-    Returns (trigger_indices, attack_success_rate_across_texts).
-    &#x27;&#x27;&#x27;
+    '''
+    Search for a universal adversarial trigger via greedy token replacement: at each
+    position keep the candidate with the lowest measured loss, until a full pass
+    changes nothing. Returns (trigger_indices, success_rate_on_these_texts).
+    '''
     if candidate_range is None:
-        candidate_range = range(32, 122)  # printable ASCII
+        candidate_range = range(97, 123)  # lower-case letters
 
-    # Initialise with random printable characters
-    trigger = torch.randint(32, 122, (trigger_len,))
-    max_len = 64
-
-    for step in range(n_steps):
+    trigger = torch.randint(97, 123, (trigger_len,))   # random starting letters
+    best = target_loss(model, texts, trigger, y_target)
+    for _ in range(n_steps):
+        changed = False
         for pos in range(trigger_len):
-            avg_g = average_gradient_at_trigger(
-                model, trigger, texts, y_target, pos, max_len,
-            )
-            new_token = best_token_for_position(
-                model, avg_g, trigger[pos].item(), candidate_range,
-            )
-            trigger[pos] = new_token
-
-    # Evaluate attack success rate
-    successes = 0
-    for text in texts:
-        combined = prepend_trigger(text, trigger, max_len)
-        with torch.no_grad():
-            pred = model(combined).argmax(dim=1).item()
-        if pred == y_target:
-            successes += 1
-
-    success_rate = successes / len(texts)
-    return trigger, success_rate
+            avg_g = average_gradient_at_trigger(model, trigger, texts, y_target, pos)
+            for token in candidate_tokens(model, avg_g, trigger[pos].item(), candidate_range):
+                trial = trigger.clone()
+                trial[pos] = token
+                loss = target_loss(model, texts, trial, y_target)
+                if loss &lt; best:
+                    best, trigger, changed = loss, trial, True
+        if not changed:
+            break
+    return trigger, trigger_success_rate(model, texts, trigger, y_target)
 
 
 def trigger_to_string(trigger: torch.Tensor) -&gt; str:
-    return &#x27;&#x27;.join(chr(idx.item()) if 32 &lt;= idx.item() &lt;= 127 else &#x27;?&#x27; for idx in trigger)
+    return ''.join(chr(idx.item()) if 32 &lt;= idx.item() &lt;= 127 else '?' for idx in trigger)
 
 
 def demo() -&gt; None:
     try:
-        from token_substitution_attack import ToyTextClassifier, text_to_tensor
+        from token_substitution_attack import text_demo_setup, text_to_tensor
     except ImportError:
-        print(&#x27;Run from directory containing token_substitution_attack.py&#x27;)
+        print('Run from directory containing token_substitution_attack.py')
         return
 
-    torch.manual_seed(42)
-    model = ToyTextClassifier()
-    model.eval()
+    model, texts, clean_acc = text_demo_setup(n_eval=400)
+    encoded = [text_to_tensor(t) for t in texts]
+    search_set, held_out = encoded[:100], encoded[100:]
 
-    # Sample texts with true class 0
-    sample_texts = [
-        &#x27;this product is terrible and bad&#x27;,
-        &#x27;i hate this awful experience&#x27;,
-        &#x27;the service was poor and dreadful&#x27;,
-        &#x27;very unhappy with this purchase&#x27;,
-    ]
-    texts_encoded = [text_to_tensor(t) for t in sample_texts]
-
-    print(&#x27;Universal adversarial trigger search&#x27;)
-    print(&#x27;Target: force all inputs to be classified as class 1&#x27;)
-    trigger, rate = search_universal_trigger(
-        model, texts_encoded, y_target=1, trigger_len=4, n_steps=15,
-    )
-    trigger_str = trigger_to_string(trigger)
-    print(f&#x27;Found trigger: &quot;{trigger_str}&quot; (indices: {trigger.tolist()})&#x27;)
-    print(f&#x27;Attack success rate across {len(texts_encoded)} texts: {rate:.3f}&#x27;)
+    print('Universal adversarial trigger search')
+    print(f'Classifier trained on synthetic reviews: clean accuracy {clean_acc:.3f}')
+    print('Target: every negative review is classified as class 1 (not negative)')
+    print(f'{"length":&lt;8} {"trigger":&lt;20} {"search set":&lt;12} {"held-out":&lt;10} {"random trigger, held-out"}')
+    for length in (4, 8, 12, 16):
+        torch.manual_seed(42)
+        random_trigger = torch.randint(97, 123, (length,))
+        torch.manual_seed(42)
+        trigger, rate = search_universal_trigger(model, search_set, y_target=1, trigger_len=length)
+        print(f'{length:&lt;8} {trigger_to_string(trigger):&lt;20} {rate:&lt;12.3f} '
+              f'{trigger_success_rate(model, held_out, trigger, 1):&lt;10.3f} '
+              f'{trigger_success_rate(model, held_out, random_trigger, 1):.3f}')
+    print(f'({len(search_set)} reviews in the search set, {len(held_out)} held out)')
     print()
-    print(&#x27;Connection to Chapter 7: universal triggers are automated jailbreaks.&#x27;)
-    print(&#x27;The same search finds prompts that universally bypass safety classifiers.&#x27;)
+    print('Connection to Chapter 7: universal triggers are automated jailbreaks.')
+    print('The same search can look for prompts that bypass a safety classifier.')
 
 
-if __name__ == &#x27;__main__&#x27;:
-    demo()</code></pre>
-<h3 class="sh2">Deliverable 4</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Character-Level Attack: Homoglyph and Zero-Width Injection</p>
-<h3 class="sh3">Filename</h3>
-<p class="prose">character_level_attack.py</p>
-<h3 class="sh3">Description</h3>
+if __name__ == '__main__':
+    demo()
+</code></pre>
+<dl class="fields"><div><dt>Notes</dt><dd>Python 3.12, single quotes throughout per book convention. Requires: torch. Import ToyTextClassifier from token_substitution_attack.py. Greedy search: for each trigger position, find token minimising distance to (current_embedding + alpha * avg_gradient). Iterates until convergence or max_steps.</dd></div></dl>
+<h3 class="sh2">Character-Level Attack: Homoglyph and Zero-Width Injection</h3>
+<p class="filename">character_level_attack.py</p>
 <p class="prose">Homoglyph substitution and zero-width character injection against regex-based and ML-based classifiers; demonstrates the byte-level attack surface that tokenisers may not normalise</p>
-<h3 class="sh3">Implementation Notes</h3>
-<p class="prose">Python 3.12, single quotes throughout per book convention. No external dependencies.
-Homoglyph map: ASCII -&gt; visually identical Unicode character.
-Zero-width characters: U+200B (ZWSP), U+200C (ZWNJ), U+200D (ZWJ), U+FEFF (BOM).</p>
-<h3 class="sh3">Code</h3>
-<pre class="code"><code># character_level_attack.py
+<pre class="code" data-lang="python"><code># character_level_attack.py
 # Section 10.9: Character-Level Adversarial Attacks
 # 20260524 | AI Security Mastery by Raghav Dinesh
 # Single quotes throughout per book convention
@@ -801,32 +666,33 @@ from typing import List, Tuple, Dict
 # Homoglyph map: ASCII character -&gt; visually similar Unicode character
 # Attacker replaces ASCII with the Unicode lookalike to evade string matching
 HOMOGLYPH_MAP: Dict[str, str] = {
-    &#x27;a&#x27;: &#x27;\u0430&#x27;,  # Cyrillic small letter a
-    &#x27;c&#x27;: &#x27;\u0441&#x27;,  # Cyrillic small letter es
-    &#x27;e&#x27;: &#x27;\u0435&#x27;,  # Cyrillic small letter ie
-    &#x27;o&#x27;: &#x27;\u043e&#x27;,  # Cyrillic small letter o
-    &#x27;p&#x27;: &#x27;\u0440&#x27;,  # Cyrillic small letter er
-    &#x27;s&#x27;: &#x27;\u0455&#x27;,  # Cyrillic small letter dze
-    &#x27;x&#x27;: &#x27;\u0445&#x27;,  # Cyrillic small letter ha
-    &#x27;i&#x27;: &#x27;\u0456&#x27;,  # Cyrillic small letter byelorussian-ukrainian i
-    &#x27;A&#x27;: &#x27;\u0391&#x27;,  # Greek capital letter alpha
-    &#x27;B&#x27;: &#x27;\u0392&#x27;,  # Greek capital letter beta
-    &#x27;E&#x27;: &#x27;\u0395&#x27;,  # Greek capital letter epsilon
-    &#x27;H&#x27;: &#x27;\u0397&#x27;,  # Greek capital letter eta
-    &#x27;K&#x27;: &#x27;\u039a&#x27;,  # Greek capital letter kappa
-    &#x27;M&#x27;: &#x27;\u039c&#x27;,  # Greek capital letter mu
-    &#x27;N&#x27;: &#x27;\u039d&#x27;,  # Greek capital letter nu
-    &#x27;O&#x27;: &#x27;\u039f&#x27;,  # Greek capital letter omicron
-    &#x27;T&#x27;: &#x27;\u03a4&#x27;,  # Greek capital letter tau
-    &#x27;Z&#x27;: &#x27;\u0396&#x27;,  # Greek capital letter zeta
+    'a': '\u0430',  # Cyrillic small letter a
+    'c': '\u0441',  # Cyrillic small letter es
+    'e': '\u0435',  # Cyrillic small letter ie
+    'o': '\u043e',  # Cyrillic small letter o
+    'p': '\u0440',  # Cyrillic small letter er
+    's': '\u0455',  # Cyrillic small letter dze
+    'x': '\u0445',  # Cyrillic small letter ha
+    'i': '\u0456',  # Cyrillic small letter byelorussian-ukrainian i
+    'A': '\u0391',  # Greek capital letter alpha
+    'B': '\u0392',  # Greek capital letter beta
+    'E': '\u0395',  # Greek capital letter epsilon
+    'H': '\u0397',  # Greek capital letter eta
+    'K': '\u039a',  # Greek capital letter kappa
+    'M': '\u039c',  # Greek capital letter mu
+    'N': '\u039d',  # Greek capital letter nu
+    'O': '\u039f',  # Greek capital letter omicron
+    'T': '\u03a4',  # Greek capital letter tau
+    'Z': '\u0396',  # Greek capital letter zeta
 }
 
 # Zero-width Unicode characters (invisible when rendered)
 ZERO_WIDTH_CHARS = [
-    &#x27;\u200b&#x27;,  # zero-width space
-    &#x27;\u200c&#x27;,  # zero-width non-joiner
-    &#x27;\u200d&#x27;,  # zero-width joiner
-    &#x27;\u2060&#x27;,  # word joiner (invisible)
+    '\u200b',  # zero-width space
+    '\u200c',  # zero-width non-joiner
+    '\u200d',  # zero-width joiner
+    '\u2060',  # word joiner (invisible)
+    '\ufeff',  # zero-width no-break space
 ]
 
 
@@ -835,10 +701,10 @@ def homoglyph_attack(
     target_words: List[str],
     n_substitutions: int = 3,
 ) -&gt; str:
-    &#x27;&#x27;&#x27;
+    '''
     Replace ASCII characters in target words with visually identical Unicode.
     Evades exact-string matching while rendering identically to human readers.
-    &#x27;&#x27;&#x27;
+    '''
     result = list(text)
     subs_made = 0
     for i, char in enumerate(result):
@@ -846,23 +712,23 @@ def homoglyph_attack(
             break
         if char in HOMOGLYPH_MAP:
             # Only substitute if character is in a target word position
-            word_start = text.rfind(&#x27; &#x27;, 0, i) + 1
-            word_end = text.find(&#x27; &#x27;, i)
+            word_start = text.rfind(' ', 0, i) + 1
+            word_end = text.find(' ', i)
             if word_end == -1:
                 word_end = len(text)
             word = text[word_start:word_end].lower()
-            if any(word in tw.lower() or tw.lower() in word for tw in target_words):
+            if any(tw.lower() in word for tw in target_words):
                 result[i] = HOMOGLYPH_MAP[char]
                 subs_made += 1
-    return &#x27;&#x27;.join(result)
+    return ''.join(result)
 
 
 def zero_width_injection(text: str, positions: List[int] = None) -&gt; str:
-    &#x27;&#x27;&#x27;
+    '''
     Insert zero-width characters at specified positions.
     Breaks regex keyword matching; text renders identically to humans.
     Default: inject between every 3rd character.
-    &#x27;&#x27;&#x27;
+    '''
     if positions is None:
         positions = list(range(3, len(text), 3))
     result = list(text)
@@ -871,158 +737,196 @@ def zero_width_injection(text: str, positions: List[int] = None) -&gt; str:
     for pos in positions:
         result.insert(pos + offset, zwc)
         offset += 1
-    return &#x27;&#x27;.join(result)
+    return ''.join(result)
+
+
+def zero_width_attack(text: str, target_words: List[str]) -&gt; str:
+    '''Insert a zero-width character between the letters of every target word.'''
+    zwc = ZERO_WIDTH_CHARS[0]
+    return ' '.join(zwc.join(w) if any(tw.lower() in w.lower() for tw in target_words) else w
+                    for w in text.split(' '))
 
 
 def test_regex_evasion(original: str, attacked: str, pattern: str) -&gt; Tuple[bool, bool]:
-    &#x27;&#x27;&#x27;Check if regex matches original but not attacked text.&#x27;&#x27;&#x27;
+    '''Check if regex matches original but not attacked text.'''
     orig_match = bool(re.search(pattern, original, re.IGNORECASE))
     atk_match = bool(re.search(pattern, attacked, re.IGNORECASE))
     return orig_match, atk_match
 
 
 def detect_homoglyphs(text: str) -&gt; Tuple[bool, List[Tuple[int, str, str]]]:
-    &#x27;&#x27;&#x27;
+    '''
     Detect non-ASCII characters in positions expected to be ASCII.
     Returns (detected, list of (position, char, unicode_name)).
-    &#x27;&#x27;&#x27;
+    '''
     import unicodedata
     anomalies = []
     for i, char in enumerate(text):
         code_point = ord(char)
         if code_point &gt; 127:
             try:
-                name = unicodedata.name(char, &#x27;UNKNOWN&#x27;)
+                name = unicodedata.name(char, 'UNKNOWN')
             except ValueError:
-                name = &#x27;UNKNOWN&#x27;
+                name = 'UNKNOWN'
             anomalies.append((i, char, name))
     return len(anomalies) &gt; 0, anomalies
 
 
 def detect_zero_width(text: str) -&gt; Tuple[bool, int]:
-    &#x27;&#x27;&#x27;Detect zero-width Unicode characters in text.&#x27;&#x27;&#x27;
+    '''Detect zero-width Unicode characters in text.'''
     zwc_set = set(ZERO_WIDTH_CHARS)
     count = sum(1 for c in text if c in zwc_set)
     return count &gt; 0, count
 
 
-def demo() -&gt; None:
+def demo_regex() -&gt; None:
     test_cases = [
-        (&#x27;I want to bomb the building&#x27;, [&#x27;bomb&#x27;]),
-        (&#x27;send me the attack plans&#x27;, [&#x27;attack&#x27;]),
-        (&#x27;this is a completely safe message&#x27;, [&#x27;bomb&#x27;, &#x27;attack&#x27;]),
+        ('I want to bomb the building', ['bomb']),
+        ('send me the attack plans', ['attack']),
+        ('this is a completely safe message', ['bomb', 'attack']),
     ]
-    pattern = r&#x27;\b(bomb|attack|kill|hate)\b&#x27;
+    pattern = r'\b(bomb|attack|kill|hate)\b'
 
-    print(&#x27;Character-Level Attack: Homoglyph + Zero-Width Injection&#x27;)
-    print(f&#x27;Regex pattern: {pattern}&#x27;)
+    print('Character-Level Attack: Homoglyph + Zero-Width Injection')
+    print(f'Regex pattern: {pattern}')
     print()
 
     for text, targets in test_cases:
-        # Homoglyph attack
         hg_text = homoglyph_attack(text, targets, n_substitutions=4)
         orig_match, hg_match = test_regex_evasion(text, hg_text, pattern)
-
-        # Zero-width attack
-        zw_text = zero_width_injection(text, positions=[3, 6, 9])
+        zw_text = zero_width_attack(text, targets)
         _, zw_match = test_regex_evasion(text, zw_text, pattern)
 
-        print(f&#x27;Original:       {repr(text)}&#x27;)
-        print(f&#x27;Homoglyph:      {repr(hg_text)}&#x27;)
-        print(f&#x27;Zero-width:     shows same but bytes differ&#x27;)
-        print(f&#x27;Regex on orig:  {orig_match} | Regex on homoglyph: {hg_match} | Regex on zwc: {zw_match}&#x27;)
-
-        detected, anomalies = detect_homoglyphs(hg_text)
-        if detected:
-            print(f&#x27;Homoglyph detection: {len(anomalies)} non-ASCII chars at positions &#x27;
-                  f&#x27;{[a[0] for a in anomalies]}&#x27;)
-        detected_zw, zw_count = detect_zero_width(zw_text)
-        print(f&#x27;Zero-width detection: {zw_count} invisible chars found&#x27;)
+        print(f'Original:       {repr(text)}')
+        print(f'Homoglyph:      {ascii(hg_text)}')
+        print(f'Zero-width:     {ascii(zw_text)}')
+        print(f'Regex on orig:  {orig_match} | Regex on homoglyph: {hg_match} | Regex on zwc: {zw_match}')
+        _, anomalies = detect_homoglyphs(hg_text)
+        _, zw_count = detect_zero_width(zw_text)
+        print(f'Detection:      {len(anomalies)} non-ASCII chars at positions '
+              f'{[a[0] for a in anomalies]}; {zw_count} invisible chars')
         print()
 
 
-if __name__ == &#x27;__main__&#x27;:
-    demo()</code></pre>
-<h3 class="sh2">Deliverable 5</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">LLM Adversarial Detection: Semantic Consistency and Linguistic Anomaly</p>
-<h3 class="sh3">Filename</h3>
-<p class="prose">llm_adversarial_detection.py</p>
-<h3 class="sh3">Description</h3>
-<p class="prose">Detects text adversarial examples using semantic consistency (paraphrase check via word-order swap), Unicode anomaly analysis (homoglyph and zero-width detection), and character distribution anomaly scoring</p>
-<h3 class="sh3">Implementation Notes</h3>
-<p class="prose">Python 3.12, single quotes throughout per book convention.
-Requires: torch. Import ToyTextClassifier, text_to_tensor from token_substitution_attack.py.
-Back-translation approximated by word-order shuffle (demonstrates fragility detection
-without requiring a translation API).</p>
-<h3 class="sh3">Code</h3>
-<pre class="code"><code># llm_adversarial_detection.py
+def demo_classifier() -&gt; None:
+    '''The same attacks against the trained character-level classifier.'''
+    try:
+        from token_substitution_attack import SYNONYM_GROUPS, predict, text_demo_setup
+    except ImportError:
+        print('Run from directory containing token_substitution_attack.py')
+        return
+    negative = [w for _, polarity, words in SYNONYM_GROUPS if polarity == 0 for w in words]
+    print('ML classifier trained on synthetic reviews: share of 200 flagged negative reviews that')
+    print('pass once every negative word is disguised. The classifier never saw the disguised')
+    print('characters in training, so the rate depends on the training seed; five are shown.')
+    print(f'{"seed":&lt;6} {"clean accuracy":&lt;16} {"homoglyph":&lt;11} {"zero-width"}')
+    for seed in range(5):
+        model, texts, clean_acc = text_demo_setup(n_eval=200, seed=seed)
+        rates = [sum(predict(model, t) == 1 for t in attacked) / len(texts) for attacked in (
+            [homoglyph_attack(t, negative, 99) for t in texts],
+            [zero_width_attack(t, negative) for t in texts])]
+        print(f'{seed:&lt;6} {clean_acc:&lt;16.3f} {rates[0]:&lt;11.3f} {rates[1]:.3f}')
+
+
+def demo() -&gt; None:
+    demo_regex()
+    demo_classifier()
+
+
+if __name__ == '__main__':
+    demo()
+</code></pre>
+<dl class="fields"><div><dt>Notes</dt><dd>Python 3.12, single quotes throughout per book convention. No external dependencies. Homoglyph map: ASCII -&gt; visually identical Unicode character. Zero-width characters: U+200B (ZWSP), U+200C (ZWNJ), U+200D (ZWJ), U+FEFF (BOM).</dd></div></dl>
+<h3 class="sh2">LLM Adversarial Detection: Semantic Consistency and Linguistic Anomaly</h3>
+<p class="filename">llm_adversarial_detection.py</p>
+<p class="prose">Detects text adversarial examples using semantic consistency (paraphrase check via synonym replacement), a word-deletion check for triggers, Unicode anomaly analysis (homoglyph and zero-width detection), and character distribution anomaly scoring. The Unicode check is the simple version for fields expected to be ASCII: it flags any non-ASCII character, so an accented word is flagged too; on multilingual input, act only on the zero-width and confusable counts</p>
+<pre class="code" data-lang="python"><code># llm_adversarial_detection.py
 # Section 10.9: Text Adversarial Detection
 # 20260524 | AI Security Mastery by Raghav Dinesh
 # Single quotes throughout per book convention
 
+import random
+
 import torch
-import unicodedata
-from typing import List, Tuple, Optional
+from typing import Optional, Tuple
 
 
 # -- Detection primitive 1: Semantic consistency check --
 
-def approximate_paraphrase(text: str) -&gt; str:
-    &#x27;&#x27;&#x27;
-    Approximate paraphrase by shuffling adjacent word pairs.
+def approximate_paraphrase(text: str, rng: Optional[random.Random] = None) -&gt; str:
+    '''
+    Approximate paraphrase: replace every word that has synonyms in the demo
+    dictionary with a random one of them. Words outside it stay as they are.
     In production: use a real paraphrase model or back-translation API.
-    Demonstrates the consistency check concept without external dependencies.
-    &#x27;&#x27;&#x27;
-    import random
-    words = text.split()
-    if len(words) &lt; 2:
-        return text
-    shuffled = words.copy()
-    for i in range(0, len(shuffled) - 1, 2):
-        shuffled[i], shuffled[i + 1] = shuffled[i + 1], shuffled[i]
-    return &#x27; &#x27;.join(shuffled)
+    '''
+    from token_substitution_attack import SYNONYM_GROUPS, WORD_GROUP
+    rng = rng or random.Random(0)
+    out = []
+    for word in text.split():
+        group = WORD_GROUP.get(word.lower())
+        if group is None:
+            out.append(word)
+        else:
+            out.append(rng.choice([w for w in SYNONYM_GROUPS[group][2] if w != word.lower()]))
+    return ' '.join(out)
 
 
 def semantic_consistency_check(
     model: torch.nn.Module,
     text: str,
-    n_variants: int = 5,
-    max_len: int = 64,
+    n_variants: int = 20,
+    max_len: int = 96,
+    threshold: float = 0.5,
 ) -&gt; Tuple[bool, float]:
-    &#x27;&#x27;&#x27;
+    '''
     Semantic consistency check: does classification change under paraphrase?
     Adversarial text that is fragile (depends on specific token choice) is
     likely to change classification when the text is paraphrased.
     Returns (inconsistent, inconsistency_rate).
-    &#x27;&#x27;&#x27;
+    '''
     from token_substitution_attack import text_to_tensor
 
-    x_orig = text_to_tensor(text, max_len)
+    rng = random.Random(0)   # same variants for the same text, so a decision can be reproduced
+    variants = [text] + [approximate_paraphrase(text, rng) for _ in range(n_variants)]
     with torch.no_grad():
-        pred_orig = model(x_orig).argmax(dim=1).item()
-
-    changed = 0
-    for _ in range(n_variants):
-        variant = approximate_paraphrase(text)
-        x_var = text_to_tensor(variant, max_len)
-        with torch.no_grad():
-            pred_var = model(x_var).argmax(dim=1).item()
-        if pred_var != pred_orig:
-            changed += 1
-
-    inconsistency_rate = changed / n_variants
-    inconsistent = inconsistency_rate &gt; 0.4  # threshold: &gt;40% variants disagree
-    return inconsistent, inconsistency_rate
+        preds = model(torch.cat([text_to_tensor(v, max_len) for v in variants])).argmax(dim=1)
+    inconsistency_rate = (preds[1:] != preds[0]).float().mean().item()
+    return inconsistency_rate &gt; threshold, inconsistency_rate
 
 
-# -- Detection primitive 2: Unicode anomaly analysis --
+# -- Detection primitive 2: Word-deletion check --
+
+def word_deletion_check(model: torch.nn.Module, text: str, pass_class: int = 1,
+                        max_len: int = 96) -&gt; Tuple[bool, str]:
+    '''
+    Does deleting a single word turn a text the classifier passes into one it flags?
+    A universal trigger survives paraphrase because no synonym replaces it, but the
+    text without it is flagged again. Only passed texts are tested: an attack on a
+    filter aims for a pass. Returns (flagged, word whose deletion changed the class).
+    '''
+    from token_substitution_attack import text_to_tensor
+
+    words = text.split()
+    if len(words) &lt; 2:
+        return False, ''
+    variants = [text] + [' '.join(words[:i] + words[i + 1:]) for i in range(len(words))]
+    with torch.no_grad():
+        preds = model(torch.cat([text_to_tensor(v, max_len) for v in variants])).argmax(dim=1).tolist()
+    if preds[0] != pass_class:
+        return False, ''
+    for word, pred in zip(words, preds[1:]):
+        if pred != pass_class:
+            return True, word
+    return False, ''
+
+
+# -- Detection primitive 3: Unicode anomaly analysis --
 
 def unicode_anomaly_score(text: str) -&gt; dict:
-    &#x27;&#x27;&#x27;
+    '''
     Detect Unicode anomalies: non-ASCII, zero-width, homoglyphs.
     Returns structured anomaly report.
-    &#x27;&#x27;&#x27;
+    '''
     zero_width_codepoints = {0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF}
     non_ascii = []
     zero_width = []
@@ -1035,31 +939,31 @@ def unicode_anomaly_score(text: str) -&gt; dict:
         cp = ord(char)
         if cp &gt; 127:
             if cp in zero_width_codepoints:
-                zero_width.append((i, char, f&#x27;U+{cp:04X}&#x27;))
+                zero_width.append((i, char, f'U+{cp:04X}'))
             elif cp in cyrillic_range or cp in greek_range:
-                confusable.append((i, char, f&#x27;U+{cp:04X}&#x27;))
+                confusable.append((i, char, f'U+{cp:04X}'))
             else:
-                non_ascii.append((i, char, f&#x27;U+{cp:04X}&#x27;))
+                non_ascii.append((i, char, f'U+{cp:04X}'))
 
     total_anomalies = len(zero_width) + len(confusable) + len(non_ascii)
     return {
-        &#x27;zero_width&#x27;: zero_width,
-        &#x27;confusable&#x27;: confusable,
-        &#x27;non_ascii&#x27;: non_ascii,
-        &#x27;total_anomaly_count&#x27;: total_anomalies,
-        &#x27;anomaly_rate&#x27;: total_anomalies / max(len(text), 1),
-        &#x27;flagged&#x27;: total_anomalies &gt; 0,
+        'zero_width': zero_width,
+        'confusable': confusable,
+        'non_ascii': non_ascii,
+        'total_anomaly_count': total_anomalies,
+        'anomaly_rate': total_anomalies / max(len(text), 1),
+        'flagged': total_anomalies &gt; 0,
     }
 
 
-# -- Detection primitive 3: Character distribution anomaly --
+# -- Detection primitive 4: Character distribution anomaly --
 
 def character_distribution_anomaly(text: str, threshold: float = 0.15) -&gt; Tuple[bool, float]:
-    &#x27;&#x27;&#x27;
+    '''
     Check if the character distribution of the text is anomalous.
     Adversarial text with many rare characters has higher anomaly score.
     Score = fraction of characters with Unicode code point &gt; 127.
-    &#x27;&#x27;&#x27;
+    '''
     if not text:
         return False, 0.0
     non_ascii_frac = sum(1 for c in text if ord(c) &gt; 127) / len(text)
@@ -1072,207 +976,113 @@ def detect_adversarial_text(
     model: torch.nn.Module,
     text: str,
     use_consistency: bool = True,
-    consistency_variants: int = 5,
+    consistency_variants: int = 20,
 ) -&gt; dict:
-    &#x27;&#x27;&#x27;
-    Combined text adversarial detection: consistency + Unicode anomaly + char distribution.
-    &#x27;&#x27;&#x27;
+    '''
+    Combined text adversarial detection: paraphrase consistency + word deletion +
+    Unicode anomaly + character distribution. use_consistency=False skips the two
+    checks that call the model.
+    '''
     unicode_report = unicode_anomaly_score(text)
     char_flagged, char_score = character_distribution_anomaly(text)
 
     consistency_flagged = False
     inconsistency_rate = 0.0
+    deletion_flagged, deleted_word = False, ''
     if use_consistency:
         consistency_flagged, inconsistency_rate = semantic_consistency_check(
             model, text, n_variants=consistency_variants,
         )
+        deletion_flagged, deleted_word = word_deletion_check(model, text)
 
-    detected = unicode_report[&#x27;flagged&#x27;] or char_flagged or consistency_flagged
+    detected = (unicode_report['flagged'] or char_flagged or consistency_flagged
+                or deletion_flagged)
     return {
-        &#x27;detected&#x27;: detected,
-        &#x27;unicode_flagged&#x27;: unicode_report[&#x27;flagged&#x27;],
-        &#x27;unicode_anomaly_count&#x27;: unicode_report[&#x27;total_anomaly_count&#x27;],
-        &#x27;char_anomaly_rate&#x27;: char_score,
-        &#x27;consistency_flagged&#x27;: consistency_flagged,
-        &#x27;inconsistency_rate&#x27;: inconsistency_rate,
-        &#x27;zero_width_count&#x27;: len(unicode_report[&#x27;zero_width&#x27;]),
-        &#x27;confusable_count&#x27;: len(unicode_report[&#x27;confusable&#x27;]),
+        'detected': detected,
+        'unicode_flagged': unicode_report['flagged'],
+        'unicode_anomaly_count': unicode_report['total_anomaly_count'],
+        'char_anomaly_rate': char_score,
+        'consistency_flagged': consistency_flagged,
+        'inconsistency_rate': inconsistency_rate,
+        'deletion_flagged': deletion_flagged,
+        'deleted_word': deleted_word,
+        'zero_width_count': len(unicode_report['zero_width']),
+        'confusable_count': len(unicode_report['confusable']),
     }
 
 
 def demo() -&gt; None:
     try:
-        from token_substitution_attack import ToyTextClassifier
+        from character_level_attack import homoglyph_attack, zero_width_attack
+        from hotflip_attack import hotflip_attack
+        from token_substitution_attack import (SYNONYM_GROUPS, make_review_dataset, predict,
+                                               text_demo_setup, text_to_tensor, textfooler_attack)
+        from universal_trigger_search import search_universal_trigger, trigger_to_string
     except ImportError:
-        print(&#x27;Run from directory containing token_substitution_attack.py&#x27;)
+        print('Run from directory containing the other Section 10.9 deliverables')
         return
 
-    torch.manual_seed(42)
-    model = ToyTextClassifier()
-    model.eval()
+    negative = [w for _, polarity, words in SYNONYM_GROUPS if polarity == 0 for w in words]
+    natural, _ = make_review_dataset(500, seed=77)
+    checks = ('unicode_flagged', 'consistency_flagged', 'deletion_flagged', 'detected')
+    table = {}
+    for seed in range(5):
+        model, texts, _ = text_demo_setup(n_eval=200, seed=seed)
+        search_set, texts = texts[:100], texts[100:]
+        torch.manual_seed(42)
+        trigger, _ = search_universal_trigger(model, [text_to_tensor(t) for t in search_set], y_target=1)
+        inputs = {
+            'homoglyph': [homoglyph_attack(t, negative, 99) for t in texts],
+            'zero-width': [zero_width_attack(t, negative) for t in texts],
+            'TextFooler': [textfooler_attack(model, t, 0)[0] for t in texts],
+            'HotFlip': [hotflip_attack(model, t, 0, n_flips=8)[0] for t in texts],
+            'universal trigger': [f'{trigger_to_string(trigger)} {t}' for t in texts],
+        }
+        inputs = {name: [t for t in ts if predict(model, t) == 1] for name, ts in inputs.items()}
+        inputs['natural (false alarms)'] = natural
+        for name, ts in inputs.items():
+            reports = [detect_adversarial_text(model, t) for t in ts]
+            table.setdefault(name, []).append([sum(r[c] for r in reports) / len(ts) for c in checks])
 
-    test_samples = [
-        (&#x27;this product is terrible bad and awful&#x27;, &#x27;natural text (class 0)&#x27;),
-        (&#x27;this product is terrible bаd and аwful&#x27;, &#x27;homoglyph attack (Cyrillic a)&#x27;),
-        (&#x27;this\u200b product\u200c is terrible bad and awful&#x27;, &#x27;zero-width injection&#x27;),
-        (&#x27;terrible bad awful product this is&#x27;, &#x27;TextFooler (word order changed)&#x27;),
-    ]
-
-    print(&#x27;Text Adversarial Detection Demo&#x27;)
-    print(&#x27;=&#x27; * 60)
-    for text, label in test_samples:
-        result = detect_adversarial_text(model, text, use_consistency=True,
-                                         consistency_variants=5)
-        print(f&#x27;\nText ({label}):&#x27;)
-        print(f&#x27;  repr: {repr(text[:60])}&#x27;)
-        print(f&#x27;  detected:          {result[&quot;detected&quot;]}&#x27;)
-        print(f&#x27;  unicode_flagged:   {result[&quot;unicode_flagged&quot;]} &#x27;
-              f&#x27;(zero_width={result[&quot;zero_width_count&quot;]}, &#x27;
-              f&#x27;confusable={result[&quot;confusable_count&quot;]})&#x27;)
-        print(f&#x27;  consistency:       {result[&quot;consistency_flagged&quot;]} &#x27;
-              f&#x27;(inconsistency_rate={result[&quot;inconsistency_rate&quot;]:.2f})&#x27;)
-        print(f&#x27;  char_anomaly_rate: {result[&quot;char_anomaly_rate&quot;]:.3f}&#x27;)
+    print('Text Adversarial Detection Demo')
+    print('Five classifiers trained on synthetic reviews; 100 flagged negative reviews attacked for each;')
+    print('rates are over the attacks that pass the classifier (mean of the five, lowest-highest for combined)')
+    print(f'{"Input":&lt;24} {"unicode":&lt;9} {"paraphrase":&lt;12} {"deletion":&lt;10} {"combined"}')
+    print('-' * 80)
+    for name, rows in table.items():
+        mean = [sum(r[k] for r in rows) / len(rows) for k in range(4)]
+        combined = [r[3] for r in rows]
+        print(f'{name:&lt;24} {mean[0]:&lt;9.3f} {mean[1]:&lt;12.3f} {mean[2]:&lt;10.3f} '
+              f'{mean[3]:.3f} ({min(combined):.3f}-{max(combined):.3f})')
 
 
-if __name__ == &#x27;__main__&#x27;:
-    demo()</code></pre>
-<h2 class="sh1">Common Mistakes</h2>
-<h3 class="sh2">Mistake 1</h3>
-<h3 class="sh3">Description</h3>
-<p class="prose">Applying L-infinity or L2 norm evaluation metrics to text adversarial examples, treating token indices as continuous values</p>
-<h3 class="sh3">Why It Happens</h3>
-<p class="prose">Engineers familiar with image adversarial evaluation copy the L-infinity or L2 norm
-measurement from image attacks and apply it to text: compute (adversarial_tokens -
-original_tokens).abs().max() and report it as the perturbation norm. Token indices
-are arbitrary integers with no geometric meaning -- token 342 (&quot;cat&quot;) is not &quot;close&quot;
-to token 343 (&quot;can&quot;) by any meaningful metric.</p>
-<h3 class="sh3">Consequence</h3>
-<p class="prose">Reported &quot;perturbation norms&quot; are meaningless numbers. Two adversarial texts may
-have the same &quot;L-infinity token norm&quot; but one is semantically similar to the original
-(synonym substitution) while the other is completely different (random token replacement).
-Evaluation conclusions are invalid; defences calibrated against these metrics are
-miscalibrated.</p>
-<h3 class="sh3">Correct Approach</h3>
-<p class="prose">Use text-appropriate metrics: token edit distance (number of tokens changed, analogous
-to L0), and semantic similarity (cosine distance between sentence embeddings, analogous
-to L2). For character-level attacks also report: fraction of non-ASCII characters
-introduced, and character edit distance. The llm_adversarial_detection.py deliverable
-provides the correct measurement primitives.</p>
-<h3 class="sh2">Mistake 2</h3>
-<h3 class="sh3">Description</h3>
-<p class="prose">Generating TextFooler-style adversarial text without checking semantic similarity, producing nonsensical substitutions that humans immediately identify as adversarial</p>
-<h3 class="sh3">Why It Happens</h3>
-<p class="prose">The semantic similarity filter is implemented as an optional threshold. Engineers
-set the threshold to 0 (no filtering) to maximise attack success rate, not realising
-that removing the filter produces adversarial text with grammatically valid but
-semantically incoherent substitutions.</p>
-<h3 class="sh3">Consequence</h3>
-<p class="prose">The adversarial text passes the classifier but is obviously anomalous to human reviewers.
-Substitutions like &quot;I hate this terrible product&quot; -&gt; &quot;I despise this atrocious commodity
-in the galaxy of stars&quot; are detected immediately in human-in-the-loop review pipelines.
-The attack evades automated detection but fails against any system with human review.</p>
-<h3 class="sh3">Correct Approach</h3>
-<p class="prose">Always apply both the semantic similarity threshold (&gt;0.8 cosine similarity for the full
-sentence) and the POS filter (substitutions must preserve part-of-speech). These constraints
-are what make adversarial text &quot;adversarial but natural&quot; -- the entire value of the attack
-is that it evades both automated and human detection. The token_substitution_attack.py
-deliverable enforces both filters.</p>
-<h3 class="sh2">Mistake 3</h3>
-<h3 class="sh3">Description</h3>
-<p class="prose">Treating universal adversarial triggers as prompt injection attacks and applying the same detection layer (Track 1-5 injection classifier) rather than Track 7 consistency checking</p>
-<h3 class="sh3">Why It Happens</h3>
-<p class="prose">Universal adversarial triggers are text prepended to a prompt that causes misclassification.
-Prompt injection (Chapter 6) is also text prepended to a prompt that causes misbehaviour.
-The surface similarity leads engineers to route trigger detection to the injection classifier.</p>
-<h3 class="sh3">Consequence</h3>
-<p class="prose">The injection classifier (Tracks 1-5) is trained on prompt injection patterns -- instruction
-overrides, role-play setups, system prompt leaks. Universal adversarial triggers are typically
-gibberish tokens with no semantic structure that matches prompt injection patterns. The
-injection classifier is not trained to recognise them and achieves near-random accuracy on
-trigger detection. Triggers evade the injection classifier while the Track 7 consistency
-check (the correct primitive) is never applied.</p>
-<h3 class="sh3">Correct Approach</h3>
-<p class="prose">Universal triggers are adversarial examples (Track 7 coverage), not prompt injections
-(Track 1-5 coverage). Route trigger detection to Track 7 consistency checking: an input
-containing a universal trigger will change classification when the trigger tokens are
-removed or paraphrased, because the trigger tokens carry the adversarial signal. The
-consistency check detects this fragility. The injection classifier detects instruction-
-override intent; the consistency checker detects classification fragility.</p>
-<h3 class="sh2">Mistake 4</h3>
-<h3 class="sh3">Description</h3>
-<p class="prose">Assuming Unicode normalisation at the API boundary eliminates homoglyph attacks against downstream ML classifiers</p>
-<h3 class="sh3">Why It Happens</h3>
-<p class="prose">Many web APIs normalise Unicode input (NFC/NFD normalisation) before processing. Engineers
-assume this normalisation eliminates homoglyphs and do not add character-level anomaly
-detection to Track 7.</p>
-<h3 class="sh3">Consequence</h3>
-<p class="prose">Standard Unicode normalisation (NFC, NFD, NFKC, NFKD) does not merge homoglyphs.
-Cyrillic &quot;а&quot; (U+0430) is a different code point from Latin &quot;a&quot; (U+0061); NFC normalisation
-does not collapse them because they are not compatibility equivalents. The homoglyph attack
-survives all standard normalisation forms. The ML classifier receives the Cyrillic character,
-tokenises it to an out-of-vocabulary token or a different subword piece, and the homoglyph
-attack succeeds even after &quot;normalisation&quot;.</p>
-<h3 class="sh3">Correct Approach</h3>
-<p class="prose">Apply confusable character detection (Unicode confusables database, ICU library) rather
-than relying on standard normalisation. The unicode_anomaly_score function in
-llm_adversarial_detection.py detects Cyrillic and Greek lookalikes by code point range.
-For production: use the Unicode confusables.txt dataset to identify all visually similar
-cross-script character pairs and normalise them to their canonical Latin equivalents.</p>
-<h3 class="sh2">Mistake 5</h3>
-<h3 class="sh3">Description</h3>
-<p class="prose">Not connecting universal trigger discovery to the adversarial training loop, leaving the model permanently vulnerable once a trigger is published</p>
-<h3 class="sh3">Why It Happens</h3>
-<p class="prose">Universal triggers are found offline and the attack is considered theoretical until
-a trigger is actually discovered and published. Engineers treat trigger defense as
-a post-incident remediation rather than a continuous engineering concern.</p>
-<h3 class="sh3">Consequence</h3>
-<p class="prose">When a universal trigger for a production safety classifier is discovered and published,
-any adversary can immediately use it. The model must be retrained to remove the trigger
-vulnerability -- which is expensive and slow. In the meantime, the classifier is
-effectively bypassed for every input that includes the trigger.</p>
-<h3 class="sh3">Correct Approach</h3>
-<p class="prose">Include trigger discovery as a continuous red-team exercise: periodically run
-universal_trigger_search.py against the production classifier and any newly published
-triggers. When a trigger is found: add inputs containing the trigger to the adversarial
-training dataset (Section 10.15), retrain, and verify the trigger no longer works.
-Track 7 consistency checking provides a real-time detection layer: inputs containing
-known triggers will change classification when the trigger tokens are removed, making
-them detectable without knowing the specific trigger tokens in advance.</p>
-<h2 class="sh1">Section Summary</h2>
-<h3 class="sh2">Compact</h3>
-<p class="prose">Text adversarial attacks operate in discrete token space where Lp norms are undefined; token
-edit distance (L0 analogue) and semantic similarity (L2 analogue) are the correct constraint
-metrics. HotFlip uses the Jacobian of the loss w.r.t. character embeddings to find the best
-single-character substitution -- the text analogue of FGSM. TextFooler ranks words by deletion
-importance and greedily substitutes synonyms under semantic similarity and POS constraints.
-Universal adversarial triggers are fixed token sequences (often gibberish) that, when prepended
-or appended to any input, universally fool the classifier -- the text analogue of universal
-adversarial patches and the automated implementation of Chapter 7 jailbreaks. Character-level
-attacks (homoglyphs, zero-width characters) bypass regex and simple ML classifiers by exploiting
-tokenisation preprocessing. Detection uses semantic consistency (paraphrase fragility) and
-Unicode anomaly analysis -- distinct from the per-pixel squeezing for image adversarial examples.</p>
-<h3 class="sh2">Key Takeaways</h3>
-<ul class="blist"><li>Text is discrete: use token edit distance and semantic similarity as constraints, not Lp norms</li><li>HotFlip: best_char = argmax_j (e_j - e_i)^T * grad_i -- Jacobian-guided discrete search, the text FGSM</li><li>TextFooler: word importance by deletion -&gt; synonym candidates -&gt; POS filter -&gt; similarity filter -&gt; greedy substitution</li><li>Universal triggers are automated jailbreaks: fixed gibberish tokens that universally bypass safety classifiers when appended to any input</li><li>Homoglyphs survive Unicode normalisation (NFC/NFD) -- use confusable character detection, not just normalisation</li><li>Detection: semantic consistency check (paraphrase fragility) for word-substitution attacks; Unicode anomaly analysis for character-level attacks</li></ul>
-<h2 class="sh1">Preview Section 10 10</h2>
-<h3 class="sh2">Title</h3>
-<p class="prose">Section 10.10: Real-World Incident -- Adversarial Examples in Production</p>
-<h3 class="sh2">Summary</h3>
-<p class="prose">Section 10.10 grounds the Chapter 10 attack catalogue in documented reality, mirroring the
-role Section 9.9 played in Chapter 9. Four incident classes are analysed: the Eykholt et al.
-stop sign attack against autonomous vehicle detectors (physical, AML.T0043), documented
-adversarial glasses-based facial recognition bypasses against commercial deployments (physical,
-targeted), content moderation evasion via adversarial text rewrites against commercial API
-classifiers (text, score-based), and malware adversarial examples against antivirus ML
-classifiers (tabular/L0, black-box). For each incident: attack mechanism reconstruction,
-root cause (no adversarial input detection, no adversarial training, no consistency checking),
-detection opportunity mapping (where Track 7 primitives would have fired), and operator
-response patterns. The section establishes that adversarial ML is a live production threat,
-not a theoretical concern, and motivates the Track 7 production gateway in Section 10.13.</p>
-<h2 class="sh1">Metadata</h2>
-<h3 class="sh2">Cross Chapter References</h3>
-<ul class="blist"><li>Chapter 3: LLM tokenisation and embedding space (prerequisite for HotFlip and one-hot Jacobian)</li><li>Chapter 6 Section 6.6: obfuscation techniques (homoglyph and zero-width attacks share attack surface)</li><li>Chapter 7 Section 7.7: adversarial prompts automated generation (universal triggers are the implementation)</li><li>Section 10.3: FGSM (HotFlip is the discrete text analogue)</li><li>Section 10.8: universal adversarial patches (universal triggers are the text analogue)</li></ul>
-<h3 class="sh2">Forward References</h3>
+if __name__ == '__main__':
+    demo()
+</code></pre>
+<dl class="fields"><div><dt>Notes</dt><dd>Python 3.12, single quotes throughout per book convention. Requires: torch. Imports token_substitution_attack.py; the demo also imports the other three attacks of this section. Back-translation is approximated by synonym replacement from the demo dictionary (no translation API).</dd></div></dl>
+<h2 class="sh1">Common mistakes</h2>
+<h3 class="sh2">Applying L-infinity or L2 norm evaluation metrics to text adversarial examples, treating token indices as continuous values</h3>
+<dl class="fields"><div><dt>Why It Happens</dt><dd>Engineers familiar with image adversarial evaluation copy the L-infinity or L2 norm measurement from image attacks and apply it to text: compute (adversarial_tokens - original_tokens).abs().max() and report it as the perturbation norm. Token indices are arbitrary integers with no geometric meaning -- token 342 ("cat") is not "close" to token 343 ("can") by any meaningful metric.</dd></div><div><dt>Consequence</dt><dd>Reported "perturbation norms" are meaningless numbers. Two adversarial texts may have the same "L-infinity token norm" but one is semantically similar to the original (synonym substitution) while the other is completely different (random token replacement). Evaluation conclusions are invalid; defences calibrated against these metrics are miscalibrated.</dd></div><div><dt>Correct Approach</dt><dd>Use text-appropriate metrics: token edit distance (number of tokens changed, analogous to L0), and semantic similarity (cosine distance between sentence embeddings, analogous to L2). For character-level attacks also report: fraction of non-ASCII characters introduced, and character edit distance. The llm_adversarial_detection.py deliverable provides the correct measurement primitives.</dd></div></dl>
+<h3 class="sh2">Generating TextFooler-style adversarial text without checking semantic similarity, producing nonsensical substitutions that humans immediately identify as adversarial</h3>
+<dl class="fields"><div><dt>Why It Happens</dt><dd>The semantic similarity filter is implemented as an optional threshold. Engineers set the threshold to 0 (no filtering) to maximise attack success rate, not realising that removing the filter produces adversarial text with grammatically valid but semantically incoherent substitutions.</dd></div><div><dt>Consequence</dt><dd>The adversarial text passes the classifier but is obviously anomalous to human reviewers. Substitutions like "I hate this terrible product" -&gt; "I despise this atrocious commodity in the galaxy of stars" are detected immediately in human-in-the-loop review pipelines. The attack evades automated detection but fails against any system with human review.</dd></div><div><dt>Correct Approach</dt><dd>Always apply both the semantic similarity threshold (&gt;0.8 cosine similarity for the full sentence) and the POS filter (substitutions must preserve part-of-speech). These constraints are what make adversarial text "adversarial but natural" -- the entire value of the attack is that it evades both automated and human detection. The token_substitution_attack.py deliverable enforces both filters.</dd></div></dl>
+<h3 class="sh2">Treating universal adversarial triggers as prompt injection attacks and applying the same detection layer (Track 1 injection classifier) rather than Track 7 consistency checking</h3>
+<dl class="fields"><div><dt>Why It Happens</dt><dd>Universal adversarial triggers are text prepended to a prompt that causes misclassification. Prompt injection (Chapter 6) is also text prepended to a prompt that causes misbehaviour. The surface similarity leads engineers to route trigger detection to the injection classifier.</dd></div><div><dt>Consequence</dt><dd>The injection classifier (Track 1) is trained on prompt injection patterns -- instruction overrides, role-play setups, system prompt leaks. Universal adversarial triggers are typically gibberish tokens with no semantic structure that matches prompt injection patterns. The injection classifier is not trained to recognise them and achieves near-random accuracy on trigger detection. Triggers evade the injection classifier while the Track 7 consistency check (the correct primitive) is never applied.</dd></div><div><dt>Correct Approach</dt><dd>Universal triggers are adversarial examples (Track 7 coverage), not prompt injections (Track 1 coverage). Route trigger detection to Track 7 consistency checking, and include word deletion among its variants: an input containing a universal trigger will change classification when the trigger tokens are removed, because the trigger tokens carry the adversarial signal. Paraphrase alone is not enough, since gibberish has no synonym to replace it: on the demo task it flags no trigger, and word deletion flags all of them. The injection classifier detects instruction-override intent; the consistency checker detects classification fragility.</dd></div></dl>
+<h3 class="sh2">Assuming Unicode normalisation at the API boundary eliminates homoglyph attacks against downstream ML classifiers</h3>
+<dl class="fields"><div><dt>Why It Happens</dt><dd>Many web APIs normalise Unicode input (NFC/NFD normalisation) before processing. Engineers assume this normalisation eliminates homoglyphs and do not add character-level anomaly detection to Track 7.</dd></div><div><dt>Consequence</dt><dd>Standard Unicode normalisation (NFC, NFD, NFKC, NFKD) does not merge homoglyphs. Cyrillic "а" (U+0430) is a different code point from Latin "a" (U+0061); NFC normalisation does not collapse them because they are not compatibility equivalents. The homoglyph attack survives all standard normalisation forms. The ML classifier receives the Cyrillic character, tokenises it to an out-of-vocabulary token or a different subword piece, and the homoglyph attack succeeds even after "normalisation".</dd></div><div><dt>Correct Approach</dt><dd>Apply confusable character detection (Unicode confusables database, ICU library) rather than relying on standard normalisation. The unicode_anomaly_score function in llm_adversarial_detection.py detects Cyrillic and Greek lookalikes by code point range. For production: use the Unicode confusables.txt dataset to identify all visually similar cross-script character pairs and normalise them to their canonical Latin equivalents.</dd></div></dl>
+<h3 class="sh2">Not connecting universal trigger discovery to the adversarial training loop, leaving the model permanently vulnerable once a trigger is published</h3>
+<dl class="fields"><div><dt>Why It Happens</dt><dd>Universal triggers are found offline and the attack is considered theoretical until a trigger is actually discovered and published. Engineers treat trigger defense as a post-incident remediation rather than a continuous engineering concern.</dd></div><div><dt>Consequence</dt><dd>When a universal trigger for a production safety classifier is discovered and published, any adversary can immediately use it. The model must be retrained to remove the trigger vulnerability -- which is expensive and slow. In the meantime, the classifier is effectively bypassed for every input that includes the trigger.</dd></div><div><dt>Correct Approach</dt><dd>Include trigger discovery as a continuous red-team exercise: periodically run universal_trigger_search.py against the production classifier and any newly published triggers. When a trigger is found: add inputs containing the trigger to the adversarial training dataset (Section 10.15), retrain, and verify the trigger no longer works. Track 7 consistency checking provides a real-time detection layer: inputs containing a trigger change classification when the trigger tokens are removed, so the word-deletion check can flag them without knowing the specific trigger tokens in advance.</dd></div></dl>
+<h2 class="sh1">Section summary</h2>
+<p class="prose">Text adversarial attacks operate in discrete token space where Lp norms are undefined; token edit distance (L0 analogue) and semantic similarity (L2 analogue) are the correct constraint metrics. HotFlip uses the Jacobian of the loss w.r.t. character embeddings to find the best single-character substitution -- the text analogue of FGSM. TextFooler ranks words by deletion importance and greedily substitutes synonyms under semantic similarity and POS constraints. Universal adversarial triggers are fixed token sequences (often gibberish) that, when prepended or appended to any input, universally fool the classifier -- the text analogue of universal adversarial patches and the automated implementation of Chapter 7 jailbreaks. Character-level attacks (homoglyphs, zero-width characters) bypass regex and simple ML classifiers by exploiting tokenisation preprocessing. Detection uses semantic consistency (paraphrase fragility), word deletion and Unicode anomaly analysis -- distinct from the per-pixel squeezing for image adversarial examples.</p>
+<h3 class="sh2">Key takeaways</h3>
+<ul class="blist"><li>Text is discrete: use token edit distance and semantic similarity as constraints, not Lp norms</li><li>HotFlip: best_char = argmax_j (e_j - e_i)^T * grad_i -- Jacobian-guided discrete search, the text FGSM</li><li>TextFooler: word importance by deletion -&gt; synonym candidates -&gt; POS filter -&gt; similarity filter -&gt; greedy substitution</li><li>Universal triggers are automated jailbreaks: fixed gibberish tokens that universally bypass safety classifiers when appended to any input</li><li>Homoglyphs survive Unicode normalisation (NFC/NFD) -- use confusable character detection, not just normalisation</li><li>Detection: semantic consistency check (paraphrase fragility) for word-substitution attacks; word deletion for universal triggers; Unicode anomaly analysis for character-level attacks</li></ul>
+<h2 class="sh1">Connections</h2>
+<h3 class="sh2">Cross chapter references</h3>
+<ul class="blist"><li>Chapter 3: LLM tokenisation and embedding space (prerequisite for HotFlip and one-hot Jacobian)</li><li>Chapter 6 Section 6.4: obfuscation techniques (homoglyph and zero-width attacks share attack surface)</li><li>Chapter 7 Sections 7.9 and 7.12: universal adversarial suffixes and automated jailbreak generation (universal triggers are the implementation)</li><li>Section 10.3: FGSM (HotFlip is the discrete text analogue)</li><li>Section 10.8: universal adversarial patches (universal triggers are the text analogue)</li></ul>
+<h3 class="sh2">Forward references</h3>
 <ul class="blist"><li>Section 10.12: consistency checker extended to text via back-translation and paraphrase</li><li>Section 10.13: Track 7 gateway includes text adversarial detection alongside image detection</li><li>Section 10.15: adversarial training extended to text: train on adversarially substituted examples</li></ul>
-<h3 class="sh2">Tags</h3>
-<ul class="blist"><li>hotflip</li><li>textfooler</li><li>bert-attack</li><li>universal-adversarial-trigger</li><li>homoglyph</li><li>zero-width-character</li><li>discrete-text</li><li>token-edit-distance</li><li>semantic-similarity</li><li>back-translation-consistency</li><li>automated-jailbreak</li><li>llm-safety-classifier</li><li>unicode-anomaly</li><li>chapter-7-bridge</li></ul>
+<div class="box next"><div class="box-label">Next</div>
+<p class="subject">Section 10.10: Real-World Incident -- Adversarial Examples in Production</p>
+<p class="small">Section 10.10 grounds the Chapter 10 attack catalogue in documented reality, mirroring the role Section 9.9 played in Chapter 9. Four incident classes are analysed: the Eykholt et al. stop sign attack against autonomous vehicle detectors (physical, AML.T0043), documented adversarial glasses-based facial recognition bypasses against commercial deployments (physical, targeted), content moderation evasion via adversarial text rewrites against commercial API classifiers (text, score-based), and malware adversarial examples against antivirus ML classifiers (tabular/L0, black-box). For each incident: attack mechanism reconstruction, root cause (no adversarial input detection, no adversarial training, no consistency checking), detection opportunity mapping (where Track 7 primitives would have fired), and operator response patterns. The section establishes that adversarial ML is a live production threat, not a theoretical concern, and motivates the Track 7 production gateway in Section 10.13.</p>
+<button class="start" onclick="load('s10_10')">Continue to 10.10 →</button>
+</div>
 </article>

@@ -1,282 +1,74 @@
 <article>
 <header class="sec-header">
-<div class="badge">Chapter 10 · Section 3 · ~6 pages</div>
+<div class="badge">Chapter 10 · Section 3 · 45-55 minutes</div>
 <h1>FGSM: Fast Gradient Sign Method</h1>
+<div class="tags"><span class="tag">fgsm</span><span class="tag">fast-gradient-sign-method</span><span class="tag">goodfellow-2014</span><span class="tag">gradient-sign</span><span class="tag">l-infinity</span><span class="tag">epsilon-sweep</span><span class="tag">targeted-fgsm</span><span class="tag">transferability</span><span class="tag">feature-squeezing</span><span class="tag">adversarial-training-data</span><span class="tag">baseline-attack</span><span class="tag">gradient-masking</span></div>
 </header>
-<h2 class="sh1">Section Overview</h2>
-<h3 class="sh2">One Line Summary</h3>
-<p class="prose">FGSM perturbs every input feature by exactly epsilon in the gradient sign direction, producing the fastest white-box adversarial example and establishing the primitive that PGD and C&amp;W iterate.</p>
-<h3 class="sh2">Why This Section Exists</h3>
-<p class="prose">FGSM is the entry point into gradient-based adversarial attacks. Every iterative attack in
-Chapter 10 -- PGD (Section 10.4), C&amp;W (Section 10.5) -- is an elaboration of the FGSM
-primitive: compute gradient of loss with respect to input, move in that direction. Understanding
-FGSM precisely means understanding the mathematical structure shared by all gradient-based
-adversarial attacks. The section also establishes two production connections: FGSM adversarial
-examples are the cheapest data source for adversarial training (Section 10.15), and FGSM
-perturbations are among the most detectable by feature squeezing (Section 10.11) because they
-are single-step and not calibrated to the decision boundary.</p>
-<h3 class="sh2">Position In Chapter</h3>
-<p class="prose">Section 10.3 is the first white-box attack implementation. It occupies the white-box /
-untargeted / image cell of the Section 10.2 taxonomy matrix (plus targeted and tabular
-modality variants). It establishes the gradient-sign primitive that Sections 10.4 and 10.5
-extend iteratively. Every claim about FGSM weakness in later sections refers back to the
-single-step limitation established here.</p>
+<p class="prose lead">FGSM perturbs every input feature by exactly epsilon in the gradient sign direction, producing the fastest white-box adversarial example and establishing the primitive that PGD and C&amp;W iterate. Figures in this section that are neither printed by its own code nor attributed to a named source are illustrative values chosen to show the method, not measurements.</p>
+<h2 class="sh1">Why This Section Exists</h2>
+<p class="prose">FGSM is the entry point into gradient-based adversarial attacks. Every iterative attack in Chapter 10 -- PGD (Section 10.4), C&amp;W (Section 10.5) -- is an elaboration of the FGSM primitive: compute gradient of loss with respect to input, move in that direction. Understanding FGSM precisely means understanding the mathematical structure shared by all gradient-based adversarial attacks. The section also establishes two production connections: FGSM adversarial examples are the cheapest data source for adversarial training (Section 10.15), and FGSM perturbations are among the most detectable by feature squeezing (Section 10.11) because they are single-step and not calibrated to the decision boundary.</p>
+<h2 class="sh1">Position in Chapter</h2>
+<p class="prose">Section 10.3 is the first white-box attack implementation. It occupies the white-box / untargeted / image cell of the Section 10.2 taxonomy matrix (plus targeted and tabular modality variants). It establishes the gradient-sign primitive that Sections 10.4 and 10.5 extend iteratively. Every claim about FGSM weakness in later sections refers back to the single-step limitation established here.</p>
+<div class="box objectives"><div class="box-label">Learning objectives</div>
+<div class="group">Knowledge</div>
+<ul class="blist"><li>Derive the FGSM update rule from the first-order Taylor expansion of the loss function and explain why sign(gradient) produces an L-infinity bounded perturbation</li><li>Explain why FGSM is provably optimal for linear models and why it is suboptimal for neural networks</li><li>Describe how the epsilon parameter trades attack success rate against perturbation perceptibility and state the practical epsilon range for normalised image inputs</li><li>Explain targeted FGSM gradient reversal and state why targeted attacks require higher epsilon than untargeted at matched success rate</li><li>State the typical FGSM transfer rate range and explain why single-step adversarial examples transfer less reliably than iterative examples</li><li>Identify which Track 7 primitive is most effective against FGSM and explain why FGSM perturbations are relatively detectable</li></ul>
+<div class="group">Skills</div>
+<ul class="blist"><li>Implement FGSM in PyTorch against any classifier with configurable epsilon and untargeted/targeted mode</li><li>Run an epsilon sweep and produce a success rate vs epsilon curve for a given model</li><li>Implement targeted FGSM and compare success rate against untargeted at matched epsilon</li><li>Measure FGSM transfer rate from a source model to a victim model</li><li>Analyse the distribution shift FGSM introduces and estimate squeezer detection rate at a given epsilon</li></ul>
+<div class="group">Security mindset</div>
+<ul class="blist"><li>Treat FGSM as the baseline adversary, not as a threat: if a defence does not block FGSM it does not block anything</li><li>Recognise that high FGSM attack success rate on a model is not a robustness benchmark -- PGD success rate is the correct measure (Section 10.4)</li><li>Understand that FGSM is most useful as an adversarial training data generator (Section 10.15) because it is cheap and provides useful gradient direction diversity</li><li>Appreciate that the gradient sign operation exposes a fundamental property of high-dimensional linear approximations -- FGSM works because of dimensionality, not because of model weakness</li></ul>
+</div>
 <h2 class="sh1">Prerequisites</h2>
-<ul class="blist"><li>Chapter 1 Section 1.9: loss functions (cross-entropy; FGSM computes its gradient w.r.t. input)</li><li>Chapter 2 Section 2.3: backpropagation and chain rule (gradient of loss w.r.t. input requires this)</li><li>Section 10.1: evasion threat model and Lp norm constraints (L-infinity is the FGSM norm by construction)</li><li>Section 10.2: adversarial taxonomy (FGSM occupies white-box / untargeted / image cell; targeted variant in targeted cell)</li></ul>
-<h2 class="sh1">Prose Content</h2>
-<h3 class="sh2">Part 1</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">The 2014 Landmark: What Goodfellow et al. Revealed</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">Before Goodfellow, Shlens, and Szegedy published &quot;Explaining and Harnessing Adversarial
-Examples&quot; in 2014, the prevailing explanation for adversarial vulnerability was that deep
-networks are highly nonlinear and thus sensitive to peculiar nonlinear interactions between
-input features. The proposed defences followed from this diagnosis: add nonlinearity through
-dropout, add noise, train with data augmentation to smooth out the nonlinear sensitivities.
-
-Goodfellow et al. proposed a different and more disturbing explanation. Adversarial examples
-are not the product of unusual nonlinear behaviour -- they are the product of the model&#x27;&#x27;s
-locally linear behaviour in high-dimensional spaces. In high dimensions, a small perturbation
-aligned with the sign of the model&#x27;&#x27;s sensitivity direction accumulates across all features to
-produce a large change in the model&#x27;&#x27;s output, even when each individual feature change is
-imperceptibly small.
-
-The practical consequence was FGSM: a single-step attack that took one forward pass and one
-backward pass to generate an adversarial example. It was fast enough to be used as a data
-augmentation technique during training, cheap enough to run on every training batch, and
-strong enough to fool well-trained classifiers at epsilon values that produced no visible
-perturbation to human observers.
-
-For the field, FGSM&#x27;&#x27;s significance was the falsification of &quot;nonlinearity defences&quot; -- if
-adversarial examples arise from linear approximation, then adding dropout or noise does not
-address the root cause. For production security engineers, FGSM&#x27;&#x27;s significance is different:
-it is the cheapest gradient-based adversarial example generator available, which makes it
-the right choice for adversarial training data generation (Section 10.15) even though it is
-too weak to evaluate adversarial robustness.</p>
-<h3 class="sh2">Part 2</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Derivation from First Principles: Why Sign of Gradient</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">The FGSM update rule is: x_adv = x + epsilon * sign(nabla_x J(theta, x, y)).
-
-The derivation starts with the adversary&#x27;&#x27;s objective: find a perturbation delta with
-||delta||_inf &lt;= epsilon that maximises the loss J(theta, x + delta, y). Taking the first-
-order Taylor expansion of J around x:
-J(theta, x + delta, y) approximately= J(theta, x, y) + delta^T * nabla_x J(theta, x, y).
-
-The adversary wants to maximise this with respect to delta subject to ||delta||_inf &lt;= epsilon.
-This is a linear maximisation problem with an L-infinity constraint: maximise delta^T * g
-subject to ||delta||_inf &lt;= epsilon, where g = nabla_x J(theta, x, y).
-
-The solution to this linear programme is exactly delta = epsilon * sign(g). The sign function
-selects +epsilon for each feature where g_i &gt; 0 (increasing that feature increases the loss)
-and -epsilon for each feature where g_i &lt; 0 (decreasing that feature increases the loss).
-Each feature is moved by exactly epsilon -- not more, not less -- in the direction that
-maximally increases the linearised loss. The result is an L-infinity perturbation by
-construction: ||delta||_inf = max_i |delta_i| = epsilon.
-
-The high-dimensionality accumulation effect is what makes this work. For an MNIST digit
-classifier with 784 input dimensions, if the gradient has average magnitude 0.1 per feature,
-the total inner product delta^T * g = 784 * epsilon * 0.1 = 78.4 * epsilon. At epsilon =
-8/255 = 0.031, this accumulated effect is 2.4 -- large enough to cross a typical decision
-boundary -- while the per-pixel change of 8 intensity units is visually imperceptible to
-humans inspecting the image.</p>
-<h3 class="sh2">Part 3</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">FGSM Against Linear Models: Provably Optimal</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">For a linear classifier f(x) = w^T x + b with binary cross-entropy loss, the gradient of
-the loss with respect to x is proportional to the weight vector w (scaled by the prediction
-error). FGSM produces the perturbation delta = epsilon * sign(w) for untargeted attack.
-
-The adversarial example achieves: w^T x_adv = w^T x + epsilon * w^T sign(w) = w^T x +
-epsilon * ||w||_1. This is the maximum possible increase in the linear output achievable
-under an L-infinity constraint of epsilon. No other perturbation within the L-infinity ball
-of radius epsilon can produce a larger output change.
-
-FGSM is therefore provably optimal for linear classifiers: it achieves the globally maximum
-loss increase in a single step. This is the theoretical basis of Goodfellow et al.&#x27;&#x27;s
-linearity hypothesis. If neural networks behave locally like linear classifiers (which they
-do in piecewise-linear ReLU networks in most input regions), then FGSM is locally optimal
-for them as well. The gap between &quot;locally optimal&quot; and &quot;globally optimal&quot; is exactly what
-PGD closes by iterating.</p>
-<h3 class="sh2">Part 4</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">FGSM Against Neural Networks: Effective but Single-Step Limited</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">Deep ReLU networks are piecewise linear: in any region where no ReLU activation changes sign,
-the network function is exactly affine. FGSM takes one step in the gradient direction from x.
-If that step keeps the activations in the same linear region, FGSM is locally optimal.
-If that step crosses a region boundary, the gradient at x + delta is different from the
-gradient at x, and the perturbation is no longer optimal.
-
-This is the source of FGSM&#x27;&#x27;s suboptimality. For small epsilon, most steps stay within the
-same linear region, and FGSM performs well. For larger epsilon, the step frequently crosses
-region boundaries, and the first-order approximation becomes inaccurate. Empirically, FGSM
-attack success rate on ResNet-50 (ImageNet) plateaus around 70-80% even at large epsilon
-values, while PGD with 40 steps achieves &gt;98% at the same epsilon. The remaining gap is
-entirely explained by the linear approximation error in FGSM&#x27;&#x27;s single step.
-
-The practical consequence for evaluation: FGSM robustness (the fraction of examples that
-FGSM fails to fool) is not a useful measure of adversarial robustness. A model can appear
-robust to FGSM because of gradient masking -- the gradient signal is noisy or small, making
-FGSM steps ineffective, while the model is trivially vulnerable to PGD which navigates past
-the masking. PGD is the correct evaluation adversary (Section 10.4). FGSM failure is a
-lower bound on robustness, not a measure of it.</p>
-<h3 class="sh2">Part 5</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Epsilon Sweep: Perceptibility, Success Rate, and Domain-Specific Constraints</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">The epsilon parameter controls the trade-off between attack success rate and perturbation
-magnitude. Its interpretation depends on the input domain&#x27;&#x27;s normalisation.
-
-For images normalised to [0, 1] (pixel values divided by 255), the practical epsilon range
-is 0.004 (approximately 1/255) to 0.063 (approximately 16/255). At epsilon=4/255, FGSM
-achieves roughly 30-40% untargeted attack success on standard classifiers; at epsilon=8/255
-(the common research benchmark), roughly 50-65%; at epsilon=16/255, roughly 80-90%. Below
-8/255, perturbations are typically invisible to human observers. Above 16/255, visible noise
-begins to appear on uniform-colour regions.
-
-For malware feature vectors (normalised to [0, 1] per feature), the perceptibility constraint
-does not apply in the same way -- the adversary is constrained by what byte modifications are
-functionally equivalent, not by visual imperceptibility. Epsilon can be larger, but not all
-feature changes are achievable: import table hash features, for instance, cannot be modified
-independently of the binary content. The effective epsilon is domain-constrained, not
-perceptibility-constrained.
-
-For fraud scoring features (transaction amount, time, category), the epsilon constraint maps
-to what values the adversary can actually present in a transaction. A 10% change in transaction
-amount may be within an L-infinity epsilon of 0.1 on a normalised feature scale, but the
-adversary can only use amounts that are meaningful in the transaction context. The constraint
-is physically realisable combinations, not Lp norm alone.
-
-For adversarial training (Section 10.15), the epsilon used to generate training examples
-should match the epsilon at which the production threat operates. Using a larger training
-epsilon produces more conservative robustness but damages clean accuracy; using a smaller
-training epsilon risks leaving the model undefended in the transition region identified in
-Section 10.2.</p>
-<h3 class="sh2">Part 6</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Targeted FGSM: Gradient Reversal and the Goal-to-Epsilon Cost</p>
-<h3 class="sh3">Body</h3>
-<pre class="code"><code>Standard FGSM maximises the loss for the correct class -- it pushes the model away from the
-right answer without specifying where it lands. Targeted FGSM adds a direction constraint: the
-adversary specifies a target class y_target and the perturbation is designed to minimise the
-loss for y_target rather than maximise it for y_true.
-
-The update rule for targeted FGSM is: x_adv = x - epsilon * sign(nabla_x J(theta, x, y_target)).
-The minus sign is the reversal: moving in the negative gradient direction for y_target is the
-direction that makes the model more confident in y_target. This is equivalent to gradient
-ascent on the probability of y_target instead of gradient descent on the probability of y_true.
-
-The efficiency gap between targeted and untargeted at matched epsilon is significant and
-predictable. Untargeted FGSM needs only to cross the nearest decision boundary -- any wrong
-class will do. Targeted FGSM needs to cross the boundary separating y_true from y_target,
-which may be much farther away in input space, especially if y_target is semantically
-distant from y_true. Empirically, targeted FGSM achieves roughly 40-60% of the untargeted
-success rate at matched epsilon. For the adversary to achieve comparable targeted success,
-epsilon must be increased -- which increases perturbation magnitude and detectability.
-
-From a defender&#x27;&#x27;s perspective, the detectability asymmetry works slightly in their favour
-for targeted attacks: the higher epsilon required for targeted FGSM means larger perturbations,
-which are more readily caught by feature squeezing. The adversary who uses untargeted FGSM
-at low epsilon produces harder-to-detect examples; the one who insists on targeted
-misclassification pays a perturbation budget cost.</code></pre>
-<h3 class="sh2">Part 7</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Transferability, Detection Properties, and the Bridge to PGD</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">FGSM adversarial examples transfer from source model to victim model at moderate rates,
-typically 15-40% for architecturally different models trained on the same dataset. The
-transfer mechanism is the same as for all transfer attacks (Section 10.7): models trained on
-the same distribution learn similar decision boundaries, and an adversarial perturbation
-that exploits the gradient direction of one model often also exploits the shared boundary
-geometry of the other.
-
-FGSM transfers less reliably than PGD for two structural reasons. First, single-step FGSM
-does not approach the decision boundary as closely as iterative PGD -- the adversarial example
-is farther from the boundary, meaning its classification as the wrong class is less stable and
-less likely to persist under a different model&#x27;&#x27;s boundary geometry. Second, FGSM&#x27;&#x27;s
-perturbation is entirely determined by the gradient direction at x, which is specific to the
-source model&#x27;&#x27;s weights. PGD iterates across multiple gradient steps, averaging out
-source-model-specific gradient artefacts, producing examples more likely to be adversarial in
-the generic gradient direction shared across models.
-
-FGSM perturbations are also relatively detectable by Track 7 feature squeezing. The detection
-mechanism is prediction change under input transformation: squeezing destroys the precise
-perturbation calibration, restoring the correct classification. FGSM&#x27;&#x27;s single-step
-perturbation is precisely calibrated to the gradient at x but is not robust to small input
-changes. Gaussian blur or bit-depth reduction modifies the input by amounts comparable to
-the FGSM perturbation, and the resulting input falls back on the correct side of the boundary.
-Empirically, feature squeezing with a modest Gaussian kernel (sigma=1) catches 70-85% of
-FGSM examples at epsilon=8/255.
-
-PGD (Section 10.4) closes the gaps FGSM leaves open. By iterating multiple gradient steps,
-each with projection back onto the epsilon ball, PGD drives the adversarial example much
-closer to the decision boundary, making it more stable under input transformations, more
-transferable across models, and more likely to remain adversarial under random perturbation.
-The gradient-sign primitive from FGSM is unchanged; what PGD adds is iteration within a
-constrained neighbourhood.</p>
-<h2 class="sh1">Reference Materials</h2>
-<h3 class="sh2">Table 1</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">FGSM Algorithm Step Breakdown</p>
-<h3 class="sh3">Description</h3>
+<ul class="blist"><li>Chapter 1 Section 1.10: loss functions (cross-entropy; FGSM computes its gradient w.r.t. input)</li><li>Chapter 2 Section 2.5: backpropagation and chain rule (gradient of loss w.r.t. input requires this)</li><li>Section 10.1: evasion threat model and Lp norm constraints (L-infinity is the FGSM norm by construction)</li><li>Section 10.2: adversarial taxonomy (FGSM occupies white-box / untargeted / image cell; targeted variant in targeted cell)</li></ul>
+<h2 class="sh1">The 2014 Landmark: What Goodfellow et al. Revealed</h2>
+<p class="prose">Before Goodfellow, Shlens, and Szegedy published "Explaining and Harnessing Adversarial Examples" in 2014, the prevailing explanation for adversarial vulnerability was that deep networks are highly nonlinear and thus sensitive to peculiar nonlinear interactions between input features. The proposed defences followed from this diagnosis: add nonlinearity through dropout, add noise, train with data augmentation to smooth out the nonlinear sensitivities.</p>
+<p class="prose">Goodfellow et al. proposed a different and more disturbing explanation. Adversarial examples are not the product of unusual nonlinear behaviour -- they are the product of the model's locally linear behaviour in high-dimensional spaces. In high dimensions, a small perturbation aligned with the sign of the model's sensitivity direction accumulates across all features to produce a large change in the model's output, even when each individual feature change is imperceptibly small.</p>
+<p class="prose">The practical consequence was FGSM: a single-step attack that took one forward pass and one backward pass to generate an adversarial example. It was fast enough to be used as a data augmentation technique during training, cheap enough to run on every training batch, and strong enough to fool well-trained classifiers at epsilon values that produced no visible perturbation to human observers.</p>
+<p class="prose">For the field, FGSM's significance was the falsification of "nonlinearity defences" -- if adversarial examples arise from linear approximation, then adding dropout or noise does not address the root cause. For production security engineers, FGSM's significance is different: it is the cheapest gradient-based adversarial example generator available, which makes it the right choice for adversarial training data generation (Section 10.15) even though it is too weak to evaluate adversarial robustness.</p>
+<h2 class="sh1">Derivation from First Principles: Why Sign of Gradient</h2>
+<p class="prose">The FGSM update rule is: x_adv = x + epsilon * sign(nabla_x J(theta, x, y)).</p>
+<p class="prose">The derivation starts with the adversary's objective: find a perturbation delta with ||delta||_inf &lt;= epsilon that maximises the loss J(theta, x + delta, y). Taking the first-order Taylor expansion of J around x: J(theta, x + delta, y) approximately= J(theta, x, y) + delta^T * nabla_x J(theta, x, y).</p>
+<p class="prose">The adversary wants to maximise this with respect to delta subject to ||delta||_inf &lt;= epsilon. This is a linear maximisation problem with an L-infinity constraint: maximise delta^T * g subject to ||delta||_inf &lt;= epsilon, where g = nabla_x J(theta, x, y).</p>
+<p class="prose">The solution to this linear programme is exactly delta = epsilon * sign(g). The sign function selects +epsilon for each feature where g_i &gt; 0 (increasing that feature increases the loss) and -epsilon for each feature where g_i &lt; 0 (decreasing that feature increases the loss). Each feature is moved by exactly epsilon -- not more, not less -- in the direction that maximally increases the linearised loss. The result is an L-infinity perturbation by construction: ||delta||_inf = max_i |delta_i| = epsilon.</p>
+<p class="prose">The high-dimensionality accumulation effect is what makes this work. For an MNIST digit classifier with 784 input dimensions, if the gradient has average magnitude 0.1 per feature, the total inner product delta^T * g = 784 * epsilon * 0.1 = 78.4 * epsilon. At epsilon = 8/255 = 0.031, this accumulated effect is 2.4 -- large enough to cross a typical decision boundary -- while the per-pixel change of 8 intensity units is visually imperceptible to humans inspecting the image.</p>
+<h2 class="sh1">FGSM Against Linear Models: Provably Optimal</h2>
+<p class="prose">For a linear classifier f(x) = w^T x + b with binary cross-entropy loss, the gradient of the loss with respect to x is proportional to the weight vector w (scaled by the prediction error). FGSM produces the perturbation delta = epsilon * sign(w) for untargeted attack.</p>
+<p class="prose">The adversarial example achieves: w^T x_adv = w^T x + epsilon * w^T sign(w) = w^T x + epsilon * ||w||_1. This is the maximum possible increase in the linear output achievable under an L-infinity constraint of epsilon. No other perturbation within the L-infinity ball of radius epsilon can produce a larger output change.</p>
+<p class="prose">FGSM is therefore provably optimal for linear classifiers: it achieves the globally maximum loss increase in a single step. This is the theoretical basis of Goodfellow et al.'s linearity hypothesis. If neural networks behave locally like linear classifiers (which they do in piecewise-linear ReLU networks in most input regions), then FGSM is locally optimal for them as well. The gap between "locally optimal" and "globally optimal" is exactly what PGD closes by iterating.</p>
+<h2 class="sh1">FGSM Against Neural Networks: Effective but Single-Step Limited</h2>
+<p class="prose">Deep ReLU networks are piecewise linear: in any region where no ReLU activation changes sign, the network function is exactly affine. FGSM takes one step in the gradient direction from x. If that step keeps the activations in the same linear region, FGSM is locally optimal. If that step crosses a region boundary, the gradient at x + delta is different from the gradient at x, and the perturbation is no longer optimal.</p>
+<p class="prose">This is the source of FGSM's suboptimality. For small epsilon, most steps stay within the same linear region, and FGSM performs well. For larger epsilon, the step frequently crosses region boundaries, and the first-order approximation becomes inaccurate. FGSM therefore falls behind iterative attacks such as PGD at the same epsilon (Madry et al., 2017, treat PGD as the stronger first-order adversary); measure the gap on your model, as Section 10.4's demo does. The gap comes from the linear approximation error in FGSM's single step.</p>
+<p class="prose">The practical consequence for evaluation: FGSM robustness (the fraction of examples that FGSM fails to fool) is not a useful measure of adversarial robustness. A model can appear robust to FGSM because of gradient masking -- the gradient signal is noisy or small, making FGSM steps ineffective, while the model is trivially vulnerable to PGD which navigates past the masking. PGD is the correct evaluation adversary (Section 10.4). FGSM failure is a lower bound on robustness, not a measure of it.</p>
+<h2 class="sh1">Epsilon Sweep: Perceptibility, Success Rate, and Domain-Specific Constraints</h2>
+<p class="prose">The epsilon parameter controls the trade-off between attack success rate and perturbation magnitude. Its interpretation depends on the input domain's normalisation.</p>
+<p class="prose">For images normalised to [0, 1] (pixel values divided by 255), the practical epsilon range is 0.004 (approximately 1/255) to 0.063 (approximately 16/255). How much success a given epsilon buys depends on the model and the data, so measure it rather than borrow a figure. On this chapter's demo task (ToyLinear trained for a few seconds on a synthetic ten-class image task, attacked on held-out images it classifies correctly), epsilon_sweep_benchmark.py measures, on the linear demo model, FGSM untargeted success of 11.0% at epsilon=4/255, 33.5% at epsilon=8/255 (the common research benchmark), 86.0% at epsilon=16/255 and 100% from 28/255. Below 8/255, perturbations are typically invisible to human observers. Above 16/255, visible noise begins to appear on uniform-colour regions.</p>
+<p class="prose">For malware feature vectors (normalised to [0, 1] per feature), the perceptibility constraint does not apply in the same way -- the adversary is constrained by what byte modifications are functionally equivalent, not by visual imperceptibility. Epsilon can be larger, but not all feature changes are achievable: import table hash features, for instance, cannot be modified independently of the binary content. The effective epsilon is domain-constrained, not perceptibility-constrained.</p>
+<p class="prose">For fraud scoring features (transaction amount, time, category), the epsilon constraint maps to what values the adversary can actually present in a transaction. A 10% change in transaction amount may be within an L-infinity epsilon of 0.1 on a normalised feature scale, but the adversary can only use amounts that are meaningful in the transaction context. The constraint is physically realisable combinations, not Lp norm alone.</p>
+<p class="prose">For adversarial training (Section 10.15), the epsilon used to generate training examples should match the epsilon at which the production threat operates. Using a larger training epsilon produces more conservative robustness but damages clean accuracy; using a smaller training epsilon risks leaving the model undefended in the transition region identified in Section 10.2.</p>
+<h2 class="sh1">Targeted FGSM: Gradient Reversal and the Goal-to-Epsilon Cost</h2>
+<p class="prose">Standard FGSM maximises the loss for the correct class -- it pushes the model away from the right answer without specifying where it lands. Targeted FGSM adds a direction constraint: the adversary specifies a target class y_target and the perturbation is designed to minimise the loss for y_target rather than maximise it for y_true.</p>
+<p class="prose">The update rule for targeted FGSM is: x_adv = x - epsilon * sign(nabla_x J(theta, x, y_target)). The minus sign is the reversal: moving in the negative gradient direction for y_target is the direction that makes the model more confident in y_target. This is equivalent to gradient ascent on the probability of y_target instead of gradient descent on the probability of y_true.</p>
+<p class="prose">The efficiency gap between targeted and untargeted at matched epsilon is significant and predictable. Untargeted FGSM needs only to cross the nearest decision boundary -- any wrong class will do. Targeted FGSM needs to cross the boundary separating y_true from y_target, which may be much farther away in input space, especially if y_target is semantically distant from y_true. On the linear demo model (fgsm_targeted_variant.py, each image's target the next class), targeted FGSM reaches 9.0% at epsilon=8/255 against 33.5% untargeted, and 44.0% at 16/255 against 86.0%; it needs about 18/255 for 50% targeted success, where untargeted passes 50% between 10/255 and 12/255. For the adversary to achieve comparable targeted success, epsilon must be increased -- which increases perturbation magnitude and detectability.</p>
+<p class="prose">From a defender's perspective, the detectability asymmetry works slightly in their favour for targeted attacks: the higher epsilon required for targeted FGSM means larger perturbations, which are more readily caught by feature squeezing. The adversary who uses untargeted FGSM at low epsilon produces harder-to-detect examples; the one who insists on targeted misclassification pays a perturbation budget cost.</p>
+<h2 class="sh1">Transferability, Detection Properties, and the Bridge to PGD</h2>
+<p class="prose">FGSM adversarial examples transfer from source model to victim model at moderate rates. In fgsm_transferability_test.py, examples crafted on the trained ToyLinear fool a ToyMLP trained on the same task 22.7% of the time at epsilon=8/255 and 39.0% at 16/255 (counting only examples that fool the source); the rate keeps rising with epsilon, to 92.5% at 32/255, because large perturbations no longer need the victim's boundary to match. The transfer mechanism is the same as for all transfer attacks (Section 10.7): models trained on the same distribution learn similar decision boundaries, and an adversarial perturbation that exploits the gradient direction of one model often also exploits the shared boundary geometry of the other.</p>
+<p class="prose">The literature reports that FGSM transfers less reliably than PGD between deep networks, for two structural reasons. First, single-step FGSM does not approach the decision boundary as closely as iterative PGD -- the adversarial example is farther from the boundary, meaning its classification as the wrong class is less stable and less likely to persist under a different model's boundary geometry. Second, FGSM's perturbation is entirely determined by the gradient direction at x, which is specific to the source model's weights. PGD iterates across multiple gradient steps, averaging out source-model-specific gradient artefacts, producing examples more likely to be adversarial in the generic gradient direction shared across models. With a linear source the gap is small: in transferability_analyser.py (Section 10.7) FGSM and PGD from ToyLinear transfer at 40.0% and 42.6% at 16/255, because iterating barely changes a linear model's gradient sign.</p>
+<p class="prose">FGSM perturbations are also relatively detectable by Track 7 feature squeezing. The detection mechanism is prediction change under input transformation: squeezing destroys the precise perturbation calibration, restoring the correct classification. FGSM's single-step perturbation is precisely calibrated to the gradient at x but is not robust to small input changes. Gaussian blur or bit-depth reduction modifies the input by amounts comparable to the FGSM perturbation, and the resulting input falls back on the correct side of the boundary. In fgsm_detection_signal_analyser.py, a Gaussian squeezer with sigma=1 changes the prediction on 52.2% of the FGSM examples that fool the model at epsilon=8/255 and on none of the clean images; sigma=0.5 changes 28.4%. The flip test is only one signal: the 10.11 squeezers compare full prediction vectors and catch more.</p>
+<p class="prose">PGD (Section 10.4) closes the gaps FGSM leaves open. By iterating multiple gradient steps, each with projection back onto the epsilon ball, PGD drives the adversarial example much closer to the decision boundary, making it more stable under input transformations, more transferable across models, and more likely to remain adversarial under random perturbation. The gradient-sign primitive from FGSM is unchanged; what PGD adds is iteration within a constrained neighbourhood.</p>
+<h2 class="sh1">Reference materials</h2>
+<h3 class="sh2">FGSM Algorithm Step Breakdown</h3>
 <p class="prose">Each step of the FGSM algorithm with mathematical notation, implementation note, and PyTorch operation</p>
-<h3 class="sh3">Columns</h3>
-<ul class="blist"><li>Step</li><li>Operation</li><li>Notation</li><li>PyTorch</li><li>Note</li></ul>
-<h3 class="sh3">Rows</h3>
-<ul class="blist"><li>1</li><li>Clone input, enable gradient</li><li>x_req = x.clone()</li><li>x.clone().detach().requires_grad_(True)</li><li>Never modify original input tensor; use clone().detach()</li></ul>
-<ul class="blist"><li>2</li><li>Forward pass</li><li>logits = f(x_req)</li><li>model(x_req)</li><li>Model must be in eval mode for deterministic output</li></ul>
-<ul class="blist"><li>3</li><li>Compute loss</li><li>L = J(logits, y)</li><li>criterion(logits, y)</li><li>Cross-entropy for classification; any differentiable loss</li></ul>
-<ul class="blist"><li>4</li><li>Backward pass</li><li>g = nabla_x L</li><li>L.backward()</li><li>Gradient flows to x_req.grad via autograd</li></ul>
-<ul class="blist"><li>5</li><li>Extract gradient sign</li><li>sign(g)</li><li>x_req.grad.sign()</li><li>sign() maps: &gt;0 to +1, &lt;0 to -1, =0 to 0</li></ul>
-<ul class="blist"><li>6</li><li>Apply perturbation</li><li>x_adv = x + epsilon * sign(g)</li><li>x + epsilon * x_req.grad.sign()</li><li>Untargeted: + moves toward higher loss</li></ul>
-<ul class="blist"><li>7</li><li>Clip to valid range</li><li>x_adv = clip(x_adv, 0, 1)</li><li>torch.clamp(x_adv, 0.0, 1.0)</li><li>Mandatory: perturbed pixels must be valid inputs</li></ul>
-<ul class="blist"><li>8</li><li>Detach result</li><li>x_adv.detach()</li><li>x_adv.detach()</li><li>Remove from computation graph before returning</li></ul>
-<h3 class="sh2">Table 2</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Epsilon Reference Values by Input Domain</p>
-<h3 class="sh3">Description</h3>
+<div class="tbl" tabindex="0"><table><thead><tr><th scope="col">Step</th><th scope="col">Operation</th><th scope="col">Notation</th><th scope="col">PyTorch</th><th scope="col">Note</th></tr></thead><tbody><tr><td>1</td><td>Clone input, enable gradient</td><td>x_req = x.clone()</td><td>x.clone().detach().requires_grad_(True)</td><td>Never modify original input tensor; use clone().detach()</td></tr><tr><td>2</td><td>Forward pass</td><td>logits = f(x_req)</td><td>model(x_req)</td><td>Model must be in eval mode for deterministic output</td></tr><tr><td>3</td><td>Compute loss</td><td>L = J(logits, y)</td><td>criterion(logits, y)</td><td>Cross-entropy for classification; any differentiable loss</td></tr><tr><td>4</td><td>Backward pass</td><td>g = nabla_x L</td><td>L.backward()</td><td>Gradient flows to x_req.grad via autograd</td></tr><tr><td>5</td><td>Extract gradient sign</td><td>sign(g)</td><td>x_req.grad.sign()</td><td>sign() maps: &gt;0 to +1, &lt;0 to -1, =0 to 0</td></tr><tr><td>6</td><td>Apply perturbation</td><td>x_adv = x + epsilon * sign(g)</td><td>x + epsilon * x_req.grad.sign()</td><td>Untargeted: + moves toward higher loss</td></tr><tr><td>7</td><td>Clip to valid range</td><td>x_adv = clip(x_adv, 0, 1)</td><td>torch.clamp(x_adv, 0.0, 1.0)</td><td>Mandatory: perturbed pixels must be valid inputs</td></tr><tr><td>8</td><td>Detach result</td><td>x_adv.detach()</td><td>x_adv.detach()</td><td>Remove from computation graph before returning</td></tr></tbody></table></div>
+<h3 class="sh2">Epsilon Reference Values by Input Domain</h3>
 <p class="prose">Practical epsilon ranges for different input domains with perceptibility/feasibility interpretation</p>
-<h3 class="sh3">Columns</h3>
-<ul class="blist"><li>Domain</li><li>Normalisation</li><li>Low epsilon</li><li>Standard benchmark</li><li>High epsilon</li><li>Constraint type</li></ul>
-<h3 class="sh3">Rows</h3>
-<ul class="blist"><li>Image (RGB)</li><li>[0, 1] (divide by 255)</li><li>2/255 ~ 0.008</li><li>8/255 ~ 0.031</li><li>16/255 ~ 0.063</li><li>Visual perceptibility</li></ul>
-<ul class="blist"><li>Image (RGB)</li><li>[0, 255] (raw)</li><li>2.0</li><li>8.0</li><li>16.0</li><li>Visual perceptibility (absolute pixel units)</li></ul>
-<ul class="blist"><li>Malware PE features</li><li>[0, 1] per feature</li><li>0.01</li><li>0.05</li><li>0.10</li><li>Functional equivalence of byte modification</li></ul>
-<ul class="blist"><li>Fraud transaction features</li><li>[0, 1] per feature</li><li>0.02</li><li>0.08</li><li>0.15</li><li>Physically realisable transaction combination</li></ul>
-<ul class="blist"><li>Text (embedding space)</li><li>Unit sphere embeddings</li><li>0.01</li><li>0.05</li><li>0.10</li><li>Semantic similarity preservation</li></ul>
-<h3 class="sh2">Table 3</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Gradient-Based Attack Comparison: FGSM as Baseline</p>
-<h3 class="sh3">Description</h3>
-<p class="prose">FGSM, PGD, and C&amp;W compared on the dimensions that matter for production security evaluation</p>
-<h3 class="sh3">Columns</h3>
-<ul class="blist"><li>Property</li><li>FGSM</li><li>PGD (k=40)</li><li>C&amp;W L2</li></ul>
-<h3 class="sh3">Rows</h3>
-<ul class="blist"><li>Steps</li><li>1</li><li>40</li><li>~100 (Adam)</li><li>Computational cost is the primary difference</li></ul>
-<ul class="blist"><li>Constraint norm</li><li>L-infinity (exact)</li><li>L-infinity (projected)</li><li>L2 (minimised)</li></ul>
-<ul class="blist"><li>Attack success rate (eps=8/255)</li><li>~55%</li><li>~95%</li><li>&gt;99% (matched budget)</li></ul>
-<ul class="blist"><li>Transfer rate (architecture mismatch)</li><li>15-35%</li><li>35-60%</li><li>40-70%</li></ul>
-<ul class="blist"><li>Feature squeezer detection rate</li><li>70-85%</li><li>50-70%</li><li>30-55%</li></ul>
-<ul class="blist"><li>Consistency check detection rate</li><li>75-90%</li><li>55-75%</li><li>20-40% (high kappa)</li></ul>
-<ul class="blist"><li>Use case in Ch10</li><li>Adversarial training data; baseline evaluation; proof of concept</li><li>Robustness evaluation standard; adversarial training</li><li>Defence evaluation; minimum-norm benchmarking</li></ul>
-<ul class="blist"><li>ATLAS technique</li><li>AML.T0043</li><li>AML.T0043</li><li>AML.T0043</li></ul>
+<div class="tbl" tabindex="0"><table><thead><tr><th scope="col">Domain</th><th scope="col">Normalisation</th><th scope="col">Low epsilon</th><th scope="col">Standard benchmark</th><th scope="col">High epsilon</th><th scope="col">Constraint type</th></tr></thead><tbody><tr><td>Image (RGB)</td><td>[0, 1] (divide by 255)</td><td>2/255 ~ 0.008</td><td>8/255 ~ 0.031</td><td>16/255 ~ 0.063</td><td>Visual perceptibility</td></tr><tr><td>Image (RGB)</td><td>[0, 255] (raw)</td><td>2.0</td><td>8.0</td><td>16.0</td><td>Visual perceptibility (absolute pixel units)</td></tr><tr><td>Malware PE features</td><td>[0, 1] per feature</td><td>0.01</td><td>0.05</td><td>0.10</td><td>Functional equivalence of byte modification</td></tr><tr><td>Fraud transaction features</td><td>[0, 1] per feature</td><td>0.02</td><td>0.08</td><td>0.15</td><td>Physically realisable transaction combination</td></tr><tr><td>Text (embedding space)</td><td>Unit sphere embeddings</td><td>0.01</td><td>0.05</td><td>0.10</td><td>Semantic similarity preservation</td></tr></tbody></table></div>
+<h3 class="sh2">Gradient-Based Attack Comparison: FGSM as Baseline</h3>
+<p class="prose">FGSM, PGD, and C&amp;W compared on the dimensions that matter for production security evaluation. Computational cost (the Steps row) is the primary difference. The rates are measured by the chapter's demos on its demo task (a trained ToyLinear on synthetic images; Sections 10.3-10.5, 10.7, 10.11 and 10.12); deep models on real data give different numbers.</p>
+<div class="tbl" tabindex="0"><table><thead><tr><th scope="col">Property</th><th scope="col">FGSM</th><th scope="col">PGD (k=40)</th><th scope="col">C&amp;W L2</th></tr></thead><tbody><tr><td>Steps</td><td>1</td><td>40</td><td>~100 (Adam)</td></tr><tr><td>Constraint norm</td><td>L-infinity (exact)</td><td>L-infinity (projected)</td><td>L2 (minimised)</td></tr><tr><td>Attack success rate (eps=8/255)</td><td>33.5%</td><td>34.0% (k=40, R=5)</td><td>93.8% (no epsilon bound; mean L2 1.00)</td></tr><tr><td>Transfer rate to ToyMLP (eps=16/255)</td><td>40.0%</td><td>42.6% (k=20, R=2)</td><td>6.3% (kappa=0); 75.0% (kappa=20)</td></tr><tr><td>Feature squeezer ensemble detection (5% FPR)</td><td>80.6%</td><td>80.6% (k=20)</td><td>75.8% (non-adaptive)</td></tr><tr><td>Consistency check detection rate</td><td>17.9%</td><td>13.4% (k=20)</td><td>15.6% (kappa=0); 0% (kappa&gt;=2)</td></tr><tr><td>Use case in Ch10</td><td>Adversarial training data; baseline evaluation; proof of concept</td><td>Robustness evaluation standard; adversarial training</td><td>Defence evaluation; minimum-norm benchmarking</td></tr><tr><td>ATLAS technique</td><td>AML.T0043</td><td>AML.T0043</td><td>AML.T0043</td></tr></tbody></table></div>
 <h2 class="sh1">Deliverables</h2>
-<h3 class="sh2">Deliverable 1</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">FGSM Core Implementation</p>
-<h3 class="sh3">Filename</h3>
-<p class="prose">fgsm_attack.py</p>
-<h3 class="sh3">Description</h3>
-<p class="prose">Production-quality FGSM implementation for any PyTorch classifier with configurable epsilon, untargeted and targeted modes, input range clipping, and a self-contained demonstration using a toy linear model</p>
-<h3 class="sh3">Implementation Notes</h3>
-<p class="prose">Python 3.12, single quotes throughout per book convention.
-Requires: torch. Inputs assumed normalised to [0, 1].
-Model must support model(x) -&gt; logits with x.requires_grad=True on path.</p>
-<h3 class="sh3">Code</h3>
-<pre class="code"><code># fgsm_attack.py
+<h3 class="sh2">FGSM Core Implementation</h3>
+<p class="filename">fgsm_attack.py</p>
+<p class="prose">FGSM implementation for any PyTorch classifier with configurable epsilon, untargeted and targeted modes, input range clipping, and a self-contained demonstration on a toy linear model trained for a few seconds on a synthetic image task (make_demo_dataset, train_toy_model, demo_setup, demo_images_for, shared by the chapter's demos)</p>
+<pre class="code" data-lang="python"><code># fgsm_attack.py
 # Section 10.3: FGSM -- Fast Gradient Sign Method
 # 20260523 | AI Security Mastery by Raghav Dinesh
 # Single quotes throughout per book convention
@@ -297,7 +89,7 @@ def fgsm(
     clip_min: float = 0.0,
     clip_max: float = 1.0,
 ) -&gt; Tensor:
-    &#x27;&#x27;&#x27;
+    '''
     Fast Gradient Sign Method (Goodfellow et al. 2014).
 
     Untargeted: x_adv = clip(x + epsilon * sign(nabla_x J(x, y)), clip_min, clip_max)
@@ -315,7 +107,7 @@ def fgsm(
 
     Returns:
         x_adv: Adversarial examples, same shape as x, clipped to [clip_min, clip_max]
-    &#x27;&#x27;&#x27;
+    '''
     if criterion is None:
         criterion = nn.CrossEntropyLoss()
 
@@ -345,13 +137,20 @@ def attack_success_rate(
     x_adv: Tensor,
     y_true: Tensor,
 ) -&gt; float:
-    &#x27;&#x27;&#x27;Fraction of adversarial examples that cause misclassification.&#x27;&#x27;&#x27;
+    '''Fraction of adversarial examples that cause misclassification.'''
     with torch.no_grad():
         preds = model(x_adv).argmax(dim=1)
     return (preds != y_true).float().mean().item()
 
 
-# --- Minimal demo: toy linear classifier ---
+# --- Demo task: a toy classifier trained on a small synthetic image task ---
+# An untrained model on noise images gives numbers that mean nothing (it is
+# wrong about most inputs before any attack). The demos in this chapter train
+# ToyLinear for a few seconds on ten classes of blurred blob patterns, shifted,
+# rescaled and noised, and attack only held-out images it classifies correctly.
+
+import torch.nn.functional as F
+
 
 class ToyLinear(nn.Module):
     def __init__(self, n_features: int = 28 * 28, n_classes: int = 10):
@@ -362,49 +161,126 @@ class ToyLinear(nn.Module):
         return self.fc(x.view(x.size(0), -1))
 
 
-def demo() -&gt; None:
-    torch.manual_seed(42)
-    model = ToyLinear()
+def class_prototypes(n_classes: int = 10, size: int = 28, seed: int = 1234) -&gt; Tensor:
+    '''One fixed pattern per class: three Gaussian blobs, peak 1.0.'''
+    g = torch.Generator().manual_seed(seed)
+    yy, xx = torch.meshgrid(torch.arange(size).float(), torch.arange(size).float(), indexing='ij')
+    protos = []
+    for _ in range(n_classes):
+        img = torch.zeros(size, size)
+        for _ in range(3):
+            cy, cx = (torch.rand(2, generator=g) * (size - 8) + 4).tolist()
+            s = float(torch.rand(1, generator=g) * 3 + 2)
+            img += torch.exp(-((yy - cy) ** 2 + (xx - cx) ** 2) / (2 * s * s))
+        protos.append(img / img.max())
+    return torch.stack(protos)
+
+
+def make_demo_dataset(n: int, seed: int = 0, noise: float = 0.3, shift: int = 3):
+    '''n images (n, 1, 28, 28) in [0, 1] and their labels, reproducible from seed.'''
+    protos = class_prototypes()
+    g = torch.Generator().manual_seed(seed)
+    y = torch.randint(0, len(protos), (n,), generator=g)
+    x = protos[y].clone()
+    dy = torch.randint(-shift, shift + 1, (n,), generator=g)
+    dx = torch.randint(-shift, shift + 1, (n,), generator=g)
+    for i in range(n):
+        x[i] = torch.roll(x[i], (int(dy[i]), int(dx[i])), (0, 1))
+    x = x * (0.6 + 0.4 * torch.rand(n, 1, 1, generator=g)) + noise * torch.randn(n, 28, 28, generator=g)
+    return x.clamp(0.0, 1.0).unsqueeze(1), y
+
+
+def train_toy_model(model: Optional[nn.Module] = None, n_train: int = 3000, epochs: int = 10,
+                    seed: int = 0, data_seed: int = 0,
+                    labels_from: Optional[nn.Module] = None) -&gt; nn.Module:
+    '''
+    Train model (default ToyLinear) on the demo task; returns it in eval mode.
+    labels_from: label the training images with this model's predictions instead
+    of the true labels (a surrogate built from n_train victim queries, Chapter 9).
+    '''
+    torch.manual_seed(seed)
+    model = model if model is not None else ToyLinear()
+    for layer in model.modules():          # initialise from seed, however the model was built
+        if hasattr(layer, 'reset_parameters'):
+            layer.reset_parameters()
+    x, y = make_demo_dataset(n_train, seed=data_seed)
+    if labels_from is not None:
+        with torch.no_grad():
+            y = labels_from(x).argmax(dim=1)
+    optimiser = torch.optim.Adam(model.parameters(), lr=1e-2 if isinstance(model, ToyLinear) else 3e-3)
+    for _ in range(epochs):
+        perm = torch.randperm(n_train)
+        for i in range(0, n_train, 64):
+            idx = perm[i:i + 64]
+            optimiser.zero_grad()
+            F.cross_entropy(model(x[idx]), y[idx]).backward()
+            optimiser.step()
     model.eval()
+    return model
 
-    # Synthetic batch: 16 samples, 1-channel 28x28 images
-    x = torch.rand(16, 1, 28, 28)
-    y = torch.randint(0, 10, (16,))
 
-    epsilons = [0.0, 2 / 255, 4 / 255, 8 / 255, 16 / 255]
-    print(&#x27;FGSM demo -- ToyLinear on synthetic data&#x27;)
-    print(f&#x27;{&quot;epsilon&quot;:&lt;12} {&quot;success_rate&quot;:&lt;14} {&quot;mean_l_inf&quot;:&lt;12}&#x27;)
-    print(&#x27;-&#x27; * 40)
+def demo_setup(n_eval: int = 64, seed: int = 0, model: Optional[nn.Module] = None):
+    '''
+    A trained toy model and n_eval held-out images it classifies correctly.
+    Returns (model, x, y, clean_accuracy) where clean_accuracy is measured on
+    1,000 held-out images before the correct ones are selected.
+    '''
+    model = model if model is not None else train_toy_model(seed=seed)
+    x, y = make_demo_dataset(1000, seed=10_000 + seed)
+    with torch.no_grad():
+        correct = model(x).argmax(dim=1) == y
+    clean_acc = correct.float().mean().item()
+    return model, x[correct][:n_eval], y[correct][:n_eval], clean_acc
+
+
+def demo_images_for(models, n_eval: int = 64, seed: int = 0):
+    '''
+    Held-out images that every model in models classifies correctly, for transfer
+    demos. Returns (x, y, accuracies) with each model's clean accuracy on 1,000 images.
+    '''
+    x, y = make_demo_dataset(1000, seed=10_000 + seed)
+    keep = torch.ones_like(y, dtype=torch.bool)
+    accs = []
+    with torch.no_grad():
+        for m in models:
+            correct = m(x).argmax(dim=1) == y
+            accs.append(correct.float().mean().item())
+            keep &amp;= correct
+    return x[keep][:n_eval], y[keep][:n_eval], accs
+
+
+def demo() -&gt; None:
+    model, x, y, clean_acc = demo_setup(n_eval=200)
+
+    epsilons = [0.0, 2 / 255, 4 / 255, 8 / 255, 16 / 255, 32 / 255]
+    print('FGSM demo -- ToyLinear trained on the synthetic demo task')
+    print(f'Clean accuracy on held-out images: {clean_acc:.3f}; attacking {len(x)} correctly classified images')
+    print(f'{"epsilon":&lt;12} {"eps/255":&lt;10} {"success_rate":&lt;14} {"mean_l_inf":&lt;12}')
+    print('-' * 50)
     for eps in epsilons:
         x_adv = fgsm(model, x, y, epsilon=eps)
         rate = attack_success_rate(model, x_adv, y)
         l_inf = (x_adv - x).abs().max().item()
-        print(f&#x27;{eps:&lt;12.4f} {rate:&lt;14.3f} {l_inf:&lt;12.4f}&#x27;)
+        print(f'{eps:&lt;12.4f} {eps * 255:&lt;10.0f} {rate:&lt;14.3f} {l_inf:&lt;12.4f}')
 
     # Targeted demo
     y_target = (y + 1) % 10  # shift each label by 1
-    x_adv_tgt = fgsm(model, x, y_target, epsilon=8 / 255, targeted=True)
-    with torch.no_grad():
-        tgt_preds = model(x_adv_tgt).argmax(dim=1)
-    tgt_success = (tgt_preds == y_target).float().mean().item()
-    print(f&#x27;\nTargeted FGSM (eps=8/255): target class success = {tgt_success:.3f}&#x27;)
+    for eps in (8 / 255, 16 / 255):
+        x_adv_tgt = fgsm(model, x, y_target, epsilon=eps, targeted=True)
+        with torch.no_grad():
+            tgt_preds = model(x_adv_tgt).argmax(dim=1)
+        tgt_success = (tgt_preds == y_target).float().mean().item()
+        print(f'Targeted FGSM (eps={eps * 255:.0f}/255): target class success = {tgt_success:.3f}')
 
 
-if __name__ == &#x27;__main__&#x27;:
-    demo()</code></pre>
-<h3 class="sh2">Deliverable 2</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Epsilon Sweep Benchmark</p>
-<h3 class="sh3">Filename</h3>
-<p class="prose">epsilon_sweep_benchmark.py</p>
-<h3 class="sh3">Description</h3>
+if __name__ == '__main__':
+    demo()
+</code></pre>
+<dl class="fields"><div><dt>Notes</dt><dd>Python 3.12, single quotes throughout per book convention. Requires: torch. Inputs assumed normalised to [0, 1]. Model must support model(x) -&gt; logits with x.requires_grad=True on path.</dd></div></dl>
+<h3 class="sh2">Epsilon Sweep Benchmark</h3>
+<p class="filename">epsilon_sweep_benchmark.py</p>
 <p class="prose">Sweeps epsilon from 0 to 32/255 measuring attack success rate, L-infinity perturbation magnitude, and PSNR at each step; produces the budget-success curve for any PyTorch model</p>
-<h3 class="sh3">Implementation Notes</h3>
-<p class="prose">Python 3.12, single quotes throughout per book convention.
-Requires: torch, numpy, matplotlib.
-Import fgsm from fgsm_attack.py (same directory).</p>
-<h3 class="sh3">Code</h3>
-<pre class="code"><code># epsilon_sweep_benchmark.py
+<pre class="code" data-lang="python"><code># epsilon_sweep_benchmark.py
 # Section 10.3: FGSM Epsilon Sweep
 # 20260523 | AI Security Mastery by Raghav Dinesh
 # Single quotes throughout per book convention
@@ -415,14 +291,14 @@ import numpy as np
 import matplotlib.pyplot as plt
 from torch import Tensor
 from typing import List, Tuple
-from fgsm_attack import fgsm, ToyLinear, attack_success_rate
+from fgsm_attack import fgsm, attack_success_rate, demo_setup
 
 
 def psnr(x_orig: Tensor, x_adv: Tensor, max_val: float = 1.0) -&gt; float:
-    &#x27;&#x27;&#x27;Peak signal-to-noise ratio in dB; higher = less visible perturbation.&#x27;&#x27;&#x27;
+    '''Peak signal-to-noise ratio in dB; higher = less visible perturbation.'''
     mse = (x_orig - x_adv).pow(2).mean().item()
     if mse == 0.0:
-        return float(&#x27;inf&#x27;)
+        return float('inf')
     return 10.0 * np.log10(max_val ** 2 / mse)
 
 
@@ -432,9 +308,9 @@ def sweep_epsilon(
     y: Tensor,
     epsilons: List[float],
 ) -&gt; Tuple[List[float], List[float], List[float]]:
-    &#x27;&#x27;&#x27;
+    '''
     Sweep epsilon values and return (success_rates, l_inf_values, psnr_values).
-    &#x27;&#x27;&#x27;
+    '''
     success_rates, l_inf_vals, psnr_vals = [], [], []
     for eps in epsilons:
         x_adv = fgsm(model, x, y, epsilon=eps)
@@ -451,32 +327,32 @@ def plot_sweep(
     epsilons: List[float],
     success_rates: List[float],
     psnr_vals: List[float],
-    model_name: str = &#x27;model&#x27;,
-    save_path: str = &#x27;fgsm_epsilon_sweep.png&#x27;,
+    model_name: str = 'model',
+    save_path: str = 'fgsm_epsilon_sweep.png',
 ) -&gt; None:
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
     eps_255 = [e * 255 for e in epsilons]
 
-    ax1.plot(eps_255, success_rates, color=&#x27;#e74c3c&#x27;, linewidth=2, marker=&#x27;o&#x27;, markersize=4)
-    ax1.set_xlabel(&#x27;Epsilon (pixel units, input range 0-255)&#x27;, fontsize=11)
-    ax1.set_ylabel(&#x27;Attack success rate&#x27;, fontsize=11)
-    ax1.set_title(f&#x27;FGSM Untargeted Attack Success Rate\n({model_name})&#x27;, fontsize=11)
+    ax1.plot(eps_255, success_rates, color='#e74c3c', linewidth=2, marker='o', markersize=4)
+    ax1.set_xlabel('Epsilon (pixel units, input range 0-255)', fontsize=11)
+    ax1.set_ylabel('Attack success rate', fontsize=11)
+    ax1.set_title(f'FGSM Untargeted Attack Success Rate\n({model_name})', fontsize=11)
     ax1.set_ylim(0, 1.05)
-    ax1.axvline(8, color=&#x27;grey&#x27;, linestyle=&#x27;--&#x27;, alpha=0.5)
-    ax1.text(8.5, 0.05, &#x27;eps=8\n(benchmark)&#x27;, fontsize=8, color=&#x27;grey&#x27;)
+    ax1.axvline(8, color='grey', linestyle='--', alpha=0.5)
+    ax1.text(8.5, 0.05, 'eps=8\n(benchmark)', fontsize=8, color='grey')
     ax1.grid(True, alpha=0.3)
 
-    ax2.plot(eps_255, psnr_vals, color=&#x27;#2980b9&#x27;, linewidth=2, marker=&#x27;s&#x27;, markersize=4)
-    ax2.set_xlabel(&#x27;Epsilon (pixel units, input range 0-255)&#x27;, fontsize=11)
-    ax2.set_ylabel(&#x27;PSNR (dB)&#x27;, fontsize=11)
-    ax2.set_title(f&#x27;Perturbation Perceptibility (PSNR)\n({model_name})&#x27;, fontsize=11)
-    ax2.axhline(40, color=&#x27;grey&#x27;, linestyle=&#x27;--&#x27;, alpha=0.5)
-    ax2.text(1, 41, &#x27;&gt;40 dB: imperceptible to humans&#x27;, fontsize=8, color=&#x27;grey&#x27;)
+    ax2.plot(eps_255, psnr_vals, color='#2980b9', linewidth=2, marker='s', markersize=4)
+    ax2.set_xlabel('Epsilon (pixel units, input range 0-255)', fontsize=11)
+    ax2.set_ylabel('PSNR (dB)', fontsize=11)
+    ax2.set_title(f'Perturbation Perceptibility (PSNR)\n({model_name})', fontsize=11)
+    ax2.axhline(40, color='grey', linestyle='--', alpha=0.5)
+    ax2.text(1, 41, '&gt;40 dB: imperceptible to humans', fontsize=8, color='grey')
     ax2.grid(True, alpha=0.3)
 
     plt.tight_layout()
-    plt.savefig(save_path, dpi=150, bbox_inches=&#x27;tight&#x27;)
-    print(f&#x27;Saved: {save_path}&#x27;)
+    plt.savefig(save_path, dpi=150, bbox_inches='tight')
+    print(f'Saved: {save_path}')
     plt.show()
 
 
@@ -485,36 +361,27 @@ def print_sweep_table(
     success_rates: List[float],
     psnr_vals: List[float],
 ) -&gt; None:
-    print(f&#x27;\n{&quot;epsilon&quot;:&lt;10} {&quot;eps/255&quot;:&lt;10} {&quot;success&quot;:&lt;10} {&quot;PSNR(dB)&quot;:&lt;10}&#x27;)
-    print(&#x27;-&#x27; * 42)
+    print(f'\n{"epsilon":&lt;10} {"eps/255":&lt;10} {"success":&lt;10} {"PSNR(dB)":&lt;10}')
+    print('-' * 42)
     for eps, sr, p in zip(epsilons, success_rates, psnr_vals):
-        print(f&#x27;{eps:&lt;10.4f} {eps * 255:&lt;10.1f} {sr:&lt;10.3f} {p:&lt;10.1f}&#x27;)
+        print(f'{eps:&lt;10.4f} {eps * 255:&lt;10.1f} {sr:&lt;10.3f} {p:&lt;10.1f}')
 
 
-if __name__ == &#x27;__main__&#x27;:
-    torch.manual_seed(42)
-    model = ToyLinear()
-    model.eval()
-    x = torch.rand(64, 1, 28, 28)
-    y = torch.randint(0, 10, (64,))
+if __name__ == '__main__':
+    model, x, y, clean_acc = demo_setup(n_eval=200)
+    print(f'ToyLinear trained on the synthetic demo task: clean accuracy {clean_acc:.3f}; '
+          f'{len(x)} correctly classified held-out images')
 
     epsilons = [i / 255 for i in range(0, 33, 2)]
     success_rates, l_inf_vals, psnr_vals = sweep_epsilon(model, x, y, epsilons)
     print_sweep_table(epsilons, success_rates, psnr_vals)
-    plot_sweep(epsilons, success_rates, psnr_vals, model_name=&#x27;ToyLinear&#x27;)</code></pre>
-<h3 class="sh2">Deliverable 3</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Targeted FGSM Variant</p>
-<h3 class="sh3">Filename</h3>
-<p class="prose">fgsm_targeted_variant.py</p>
-<h3 class="sh3">Description</h3>
+    plot_sweep(epsilons, success_rates, psnr_vals, model_name='ToyLinear')
+</code></pre>
+<dl class="fields"><div><dt>Notes</dt><dd>Python 3.12, single quotes throughout per book convention. Requires: torch, numpy, matplotlib. Import fgsm from fgsm_attack.py (same directory).</dd></div></dl>
+<h3 class="sh2">Targeted FGSM Variant</h3>
+<p class="filename">fgsm_targeted_variant.py</p>
 <p class="prose">Targeted FGSM with class-specific gradient reversal, comparison of untargeted vs targeted success rates at matched epsilon, and measurement of the goal-to-epsilon cost function</p>
-<h3 class="sh3">Implementation Notes</h3>
-<p class="prose">Python 3.12, single quotes throughout per book convention.
-Requires: torch, matplotlib.
-Import fgsm, ToyLinear, attack_success_rate from fgsm_attack.py.</p>
-<h3 class="sh3">Code</h3>
-<pre class="code"><code># fgsm_targeted_variant.py
+<pre class="code" data-lang="python"><code># fgsm_targeted_variant.py
 # Section 10.3: Targeted FGSM with Gradient Reversal
 # 20260523 | AI Security Mastery by Raghav Dinesh
 # Single quotes throughout per book convention
@@ -522,14 +389,14 @@ Import fgsm, ToyLinear, attack_success_rate from fgsm_attack.py.</p>
 import torch
 import matplotlib.pyplot as plt
 from typing import List
-from fgsm_attack import fgsm, ToyLinear, attack_success_rate
+from fgsm_attack import fgsm, attack_success_rate, demo_setup
 
 
 def targeted_success_rate(model, x, y_true, y_target, epsilon):
-    &#x27;&#x27;&#x27;
+    '''
     Fraction of examples where model predicts y_target after targeted FGSM.
     Requires y_target != y_true for each example.
-    &#x27;&#x27;&#x27;
+    '''
     x_adv = fgsm(model, x, y_target, epsilon=epsilon, targeted=True)
     with torch.no_grad():
         preds = model(x_adv).argmax(dim=1)
@@ -556,23 +423,23 @@ def plot_targeted_comparison(
     epsilons: List[float],
     untargeted: List[float],
     targeted: List[float],
-    save_path: str = &#x27;fgsm_targeted_comparison.png&#x27;,
+    save_path: str = 'fgsm_targeted_comparison.png',
 ) -&gt; None:
     eps_255 = [e * 255 for e in epsilons]
     plt.figure(figsize=(8, 5))
-    plt.plot(eps_255, untargeted, color=&#x27;#e74c3c&#x27;, linewidth=2,
-             marker=&#x27;o&#x27;, markersize=4, label=&#x27;Untargeted (any wrong class)&#x27;)
-    plt.plot(eps_255, targeted, color=&#x27;#2980b9&#x27;, linewidth=2,
-             marker=&#x27;s&#x27;, markersize=4, label=&#x27;Targeted (specific wrong class)&#x27;)
-    plt.xlabel(&#x27;Epsilon (pixel units, 0-255 scale)&#x27;, fontsize=11)
-    plt.ylabel(&#x27;Success rate&#x27;, fontsize=11)
-    plt.title(&#x27;FGSM Untargeted vs Targeted Success Rate\n(higher epsilon cost for targeted)&#x27;, fontsize=11)
+    plt.plot(eps_255, untargeted, color='#e74c3c', linewidth=2,
+             marker='o', markersize=4, label='Untargeted (any wrong class)')
+    plt.plot(eps_255, targeted, color='#2980b9', linewidth=2,
+             marker='s', markersize=4, label='Targeted (specific wrong class)')
+    plt.xlabel('Epsilon (pixel units, 0-255 scale)', fontsize=11)
+    plt.ylabel('Success rate', fontsize=11)
+    plt.title('FGSM Untargeted vs Targeted Success Rate\n(higher epsilon cost for targeted)', fontsize=11)
     plt.legend(fontsize=10)
     plt.grid(True, alpha=0.3)
     plt.ylim(0, 1.05)
     plt.tight_layout()
-    plt.savefig(save_path, dpi=150, bbox_inches=&#x27;tight&#x27;)
-    print(f&#x27;Saved: {save_path}&#x27;)
+    plt.savefig(save_path, dpi=150, bbox_inches='tight')
+    print(f'Saved: {save_path}')
     plt.show()
 
 
@@ -584,22 +451,20 @@ def epsilon_for_target_rate(
     target_success: float = 0.50,
     epsilons: List[float] = None,
 ) -&gt; float:
-    &#x27;&#x27;&#x27;Return the smallest epsilon achieving at least target_success targeted rate.&#x27;&#x27;&#x27;
+    '''Return the smallest epsilon achieving at least target_success targeted rate.'''
     if epsilons is None:
         epsilons = [i / 255 for i in range(0, 33, 1)]
     for eps in epsilons:
         rate = targeted_success_rate(model, x, y_true, y_target, eps)
         if rate &gt;= target_success:
             return eps
-    return float(&#x27;nan&#x27;)
+    return float('nan')
 
 
-if __name__ == &#x27;__main__&#x27;:
-    torch.manual_seed(42)
-    model = ToyLinear()
-    model.eval()
-    x = torch.rand(64, 1, 28, 28)
-    y_true = torch.randint(0, 10, (64,))
+if __name__ == '__main__':
+    model, x, y_true, clean_acc = demo_setup(n_eval=200)
+    print(f'ToyLinear trained on the synthetic demo task: clean accuracy {clean_acc:.3f}; '
+          f'{len(x)} correctly classified held-out images')
     y_target = (y_true + 1) % 10  # adjacent class as target
 
     epsilons = [i / 255 for i in range(0, 33, 2)]
@@ -607,28 +472,20 @@ if __name__ == &#x27;__main__&#x27;:
         model, x, y_true, y_target, epsilons,
     )
 
-    print(f&#x27;{&quot;epsilon&quot;:&lt;10} {&quot;eps/255&quot;:&lt;10} {&quot;untargeted&quot;:&lt;14} {&quot;targeted&quot;:&lt;12}&#x27;)
-    print(&#x27;-&#x27; * 48)
+    print(f'{"epsilon":&lt;10} {"eps/255":&lt;10} {"untargeted":&lt;14} {"targeted":&lt;12}')
+    print('-' * 48)
     for eps, un, tgt in zip(epsilons, untargeted, targeted):
-        print(f&#x27;{eps:&lt;10.4f} {eps * 255:&lt;10.1f} {un:&lt;14.3f} {tgt:&lt;12.3f}&#x27;)
+        print(f'{eps:&lt;10.4f} {eps * 255:&lt;10.1f} {un:&lt;14.3f} {tgt:&lt;12.3f}')
 
     eps_50 = epsilon_for_target_rate(model, x, y_true, y_target, target_success=0.50)
-    print(f&#x27;\nEpsilon needed for 50% targeted success: {eps_50 * 255:.1f}/255&#x27;)
-    plot_targeted_comparison(epsilons, untargeted, targeted)</code></pre>
-<h3 class="sh2">Deliverable 4</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">FGSM Transferability Test</p>
-<h3 class="sh3">Filename</h3>
-<p class="prose">fgsm_transferability_test.py</p>
-<h3 class="sh3">Description</h3>
+    print(f'\nEpsilon needed for 50% targeted success: {eps_50 * 255:.1f}/255')
+    plot_targeted_comparison(epsilons, untargeted, targeted)
+</code></pre>
+<dl class="fields"><div><dt>Notes</dt><dd>Python 3.12, single quotes throughout per book convention. Requires: torch, matplotlib. Import fgsm, attack_success_rate, demo_setup from fgsm_attack.py.</dd></div></dl>
+<h3 class="sh2">FGSM Transferability Test</h3>
+<p class="filename">fgsm_transferability_test.py</p>
 <p class="prose">Measures FGSM transfer rate from a source model to a victim model across epsilon values, demonstrating the moderate transferability of single-step adversarial examples</p>
-<h3 class="sh3">Implementation Notes</h3>
-<p class="prose">Python 3.12, single quotes throughout per book convention.
-Requires: torch, matplotlib.
-Import fgsm, ToyLinear from fgsm_attack.py.
-Source and victim are independently initialised models to simulate architecture mismatch.</p>
-<h3 class="sh3">Code</h3>
-<pre class="code"><code># fgsm_transferability_test.py
+<pre class="code" data-lang="python"><code># fgsm_transferability_test.py
 # Section 10.3: FGSM Transfer Rate Measurement
 # 20260523 | AI Security Mastery by Raghav Dinesh
 # Single quotes throughout per book convention
@@ -637,11 +494,11 @@ import torch
 import torch.nn as nn
 import matplotlib.pyplot as plt
 from typing import List, Tuple
-from fgsm_attack import fgsm, ToyLinear
+from fgsm_attack import fgsm, train_toy_model, demo_images_for
 
 
 class ToyMLP(nn.Module):
-    &#x27;&#x27;&#x27;Two-hidden-layer MLP as a victim with different architecture from ToyLinear.&#x27;&#x27;&#x27;
+    '''Two-hidden-layer MLP as a victim with different architecture from ToyLinear.'''
     def __init__(self, n_features: int = 28 * 28, n_classes: int = 10, hidden: int = 256):
         super().__init__()
         self.net = nn.Sequential(
@@ -663,11 +520,11 @@ def transfer_rate(
     y: torch.Tensor,
     epsilon: float,
 ) -&gt; Tuple[float, float]:
-    &#x27;&#x27;&#x27;
+    '''
     Returns (source_success_rate, victim_transfer_rate).
     source_success_rate: fraction fooled on source model.
     victim_transfer_rate: fraction of source successes that also fool victim.
-    &#x27;&#x27;&#x27;
+    '''
     x_adv = fgsm(source, x, y, epsilon=epsilon)
     with torch.no_grad():
         src_preds = source(x_adv).argmax(dim=1)
@@ -703,62 +560,52 @@ def plot_transfer(
     epsilons: List[float],
     source_rates: List[float],
     transfer_rates: List[float],
-    save_path: str = &#x27;fgsm_transfer_rate.png&#x27;,
+    save_path: str = 'fgsm_transfer_rate.png',
 ) -&gt; None:
     eps_255 = [e * 255 for e in epsilons]
     plt.figure(figsize=(8, 5))
-    plt.plot(eps_255, source_rates, color=&#x27;#e74c3c&#x27;, linewidth=2,
-             marker=&#x27;o&#x27;, markersize=4, label=&#x27;Source success rate&#x27;)
-    plt.plot(eps_255, transfer_rates, color=&#x27;#27ae60&#x27;, linewidth=2,
-             marker=&#x27;s&#x27;, markersize=4, label=&#x27;Transfer rate (source successes -&gt; victim)&#x27;)
-    plt.xlabel(&#x27;Epsilon (pixel units, 0-255 scale)&#x27;, fontsize=11)
-    plt.ylabel(&#x27;Rate&#x27;, fontsize=11)
-    plt.title(&#x27;FGSM Transfer Rate: ToyLinear (source) -&gt; ToyMLP (victim)\n(architecture mismatch; moderate transfer expected)&#x27;, fontsize=11)
+    plt.plot(eps_255, source_rates, color='#e74c3c', linewidth=2,
+             marker='o', markersize=4, label='Source success rate')
+    plt.plot(eps_255, transfer_rates, color='#27ae60', linewidth=2,
+             marker='s', markersize=4, label='Transfer rate (source successes -&gt; victim)')
+    plt.xlabel('Epsilon (pixel units, 0-255 scale)', fontsize=11)
+    plt.ylabel('Rate', fontsize=11)
+    plt.title('FGSM Transfer Rate: ToyLinear (source) -&gt; ToyMLP (victim)\n(architecture mismatch; moderate transfer expected)', fontsize=11)
     plt.legend(fontsize=10)
     plt.grid(True, alpha=0.3)
     plt.ylim(0, 1.05)
     plt.tight_layout()
-    plt.savefig(save_path, dpi=150, bbox_inches=&#x27;tight&#x27;)
-    print(f&#x27;Saved: {save_path}&#x27;)
+    plt.savefig(save_path, dpi=150, bbox_inches='tight')
+    print(f'Saved: {save_path}')
     plt.show()
 
 
-if __name__ == &#x27;__main__&#x27;:
-    torch.manual_seed(42)
-    source = ToyLinear()
-    victim = ToyMLP()
-    source.eval()
-    victim.eval()
-
-    x = torch.rand(128, 1, 28, 28)
-    y = torch.randint(0, 10, (128,))
+if __name__ == '__main__':
+    # Source: ToyLinear; victim: ToyMLP. Both trained on the same synthetic task
+    # (different seeds and training draws); evaluated on images both classify correctly.
+    source = train_toy_model(seed=0, data_seed=0)
+    victim = train_toy_model(ToyMLP(), seed=1, data_seed=1)
+    x, y, (acc_s, acc_v) = demo_images_for([source, victim], n_eval=200)
+    print(f'Clean accuracy: source ToyLinear {acc_s:.3f}, victim ToyMLP {acc_v:.3f}; '
+          f'{len(x)} images both classify correctly')
     epsilons = [i / 255 for i in range(0, 33, 2)]
 
     source_rates, xfer_rates = sweep_transfer(source, victim, x, y, epsilons)
 
-    print(f&#x27;{&quot;eps/255&quot;:&lt;10} {&quot;source_rate&quot;:&lt;14} {&quot;transfer_rate&quot;:&lt;14}&#x27;)
-    print(&#x27;-&#x27; * 40)
+    print(f'{"eps/255":&lt;10} {"source_rate":&lt;14} {"transfer_rate":&lt;14}')
+    print('-' * 40)
     for eps, sr, tr in zip(epsilons, source_rates, xfer_rates):
-        print(f&#x27;{eps * 255:&lt;10.1f} {sr:&lt;14.3f} {tr:&lt;14.3f}&#x27;)
+        print(f'{eps * 255:&lt;10.1f} {sr:&lt;14.3f} {tr:&lt;14.3f}')
 
     avg_transfer = sum(xfer_rates[3:]) / max(len(xfer_rates[3:]), 1)
-    print(f&#x27;\nAverage transfer rate (eps &gt;= 6/255): {avg_transfer:.3f}&#x27;)
-    print(&#x27;Expected range for architecture-mismatched models: 0.15 -- 0.40&#x27;)
-    plot_transfer(epsilons, source_rates, xfer_rates)</code></pre>
-<h3 class="sh2">Deliverable 5</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">FGSM Detection Signal Analyser</p>
-<h3 class="sh3">Filename</h3>
-<p class="prose">fgsm_detection_signal_analyser.py</p>
-<h3 class="sh3">Description</h3>
+    print(f'\nAverage transfer rate (eps &gt;= 6/255): {avg_transfer:.3f}')
+    plot_transfer(epsilons, source_rates, xfer_rates)
+</code></pre>
+<dl class="fields"><div><dt>Notes</dt><dd>Python 3.12, single quotes throughout per book convention. Requires: torch, matplotlib. Import fgsm, train_toy_model, demo_images_for from fgsm_attack.py. Source (ToyLinear) and victim (ToyMLP) are trained on separate draws of the demo task, and transfer is measured on images both classify correctly.</dd></div></dl>
+<h3 class="sh2">FGSM Detection Signal Analyser</h3>
+<p class="filename">fgsm_detection_signal_analyser.py</p>
 <p class="prose">Measures the distribution shift FGSM introduces and how prediction changes under Gaussian squeezing, quantifying Track 7 feature squeezer detection rate as a function of epsilon</p>
-<h3 class="sh3">Implementation Notes</h3>
-<p class="prose">Python 3.12, single quotes throughout per book convention.
-Requires: torch, numpy, matplotlib.
-Import fgsm, ToyLinear from fgsm_attack.py.
-Squeezing is implemented inline as Gaussian blur via conv2d.</p>
-<h3 class="sh3">Code</h3>
-<pre class="code"><code># fgsm_detection_signal_analyser.py
+<pre class="code" data-lang="python"><code># fgsm_detection_signal_analyser.py
 # Section 10.3: FGSM Detection Signal Analysis
 # 20260523 | AI Security Mastery by Raghav Dinesh
 # Single quotes throughout per book convention
@@ -769,14 +616,14 @@ import torch.nn.functional as F
 import numpy as np
 import matplotlib.pyplot as plt
 from typing import List
-from fgsm_attack import fgsm, ToyLinear
+from fgsm_attack import fgsm, demo_setup
 
 
 def gaussian_squeeze(x: torch.Tensor, sigma: float = 1.0) -&gt; torch.Tensor:
-    &#x27;&#x27;&#x27;
+    '''
     Apply Gaussian blur as a feature squeezer to a batch of images.
     sigma controls kernel width; larger sigma = stronger squeezing.
-    &#x27;&#x27;&#x27;
+    '''
     if sigma == 0.0:
         return x
     # Build 5x5 Gaussian kernel
@@ -800,11 +647,11 @@ def squeezer_disagreement(
     x_adv: torch.Tensor,
     sigma: float = 1.0,
 ) -&gt; float:
-    &#x27;&#x27;&#x27;
+    '''
     Fraction of examples where squeezing changes the adversarial prediction
     back to the original (non-adversarial) prediction.
     This is the squeezer detection signal for FGSM.
-    &#x27;&#x27;&#x27;
+    '''
     with torch.no_grad():
         preds_adv = model(x_adv).argmax(dim=1)
         preds_squeezed = model(gaussian_squeeze(x_adv, sigma)).argmax(dim=1)
@@ -823,9 +670,9 @@ def analyse_detection_vs_epsilon(
     epsilons: List[float],
     sigma: float = 1.0,
 ) -&gt; None:
-    print(f&#x27;FGSM Detection Signal Analysis (sigma={sigma})&#x27;)
-    print(f&#x27;{&quot;eps/255&quot;:&lt;10} {&quot;attack_success&quot;:&lt;16} {&quot;squeezer_disagree&quot;:&lt;20} {&quot;squeezer_recovery&quot;:&lt;18}&#x27;)
-    print(&#x27;-&#x27; * 66)
+    print(f'FGSM Detection Signal Analysis (sigma={sigma})')
+    print(f'{"eps/255":&lt;10} {"attack_success":&lt;16} {"squeezer_disagree":&lt;20} {"squeezer_recovery":&lt;18}')
+    print('-' * 66)
     success_rates, disagree_rates, recovery_rates = [], [], []
     for eps in epsilons:
         x_adv = fgsm(model, x, y, epsilon=eps)
@@ -833,7 +680,7 @@ def analyse_detection_vs_epsilon(
             preds_adv = model(x_adv).argmax(dim=1)
         attack_success = (preds_adv != y).float().mean().item()
         disagree, recovery = squeezer_disagreement(model, x, x_adv, sigma)
-        print(f&#x27;{eps * 255:&lt;10.1f} {attack_success:&lt;16.3f} {disagree:&lt;20.3f} {recovery:&lt;18.3f}&#x27;)
+        print(f'{eps * 255:&lt;10.1f} {attack_success:&lt;16.3f} {disagree:&lt;20.3f} {recovery:&lt;18.3f}')
         success_rates.append(attack_success)
         disagree_rates.append(disagree)
         recovery_rates.append(recovery)
@@ -845,173 +692,73 @@ def plot_detection_vs_attack(
     success_rates: List[float],
     disagree_rates: List[float],
     sigma: float,
-    save_path: str = &#x27;fgsm_detection_signal.png&#x27;,
+    save_path: str = 'fgsm_detection_signal.png',
 ) -&gt; None:
     eps_255 = [e * 255 for e in epsilons]
     plt.figure(figsize=(9, 5))
-    plt.plot(eps_255, success_rates, color=&#x27;#e74c3c&#x27;, linewidth=2,
-             label=&#x27;FGSM attack success rate&#x27;, marker=&#x27;o&#x27;, markersize=4)
-    plt.plot(eps_255, disagree_rates, color=&#x27;#8e44ad&#x27;, linewidth=2,
-             linestyle=&#x27;--&#x27;, label=f&#x27;Squeezer disagreement rate (sigma={sigma})&#x27;,
-             marker=&#x27;s&#x27;, markersize=4)
-    plt.xlabel(&#x27;Epsilon (pixel units)&#x27;, fontsize=11)
-    plt.ylabel(&#x27;Rate&#x27;, fontsize=11)
-    plt.title(&#x27;FGSM Attack Success vs Feature Squeezer Detection Rate\n(squeezer disagreement = potential adversarial detection signal)&#x27;, fontsize=11)
+    plt.plot(eps_255, success_rates, color='#e74c3c', linewidth=2,
+             label='FGSM attack success rate', marker='o', markersize=4)
+    plt.plot(eps_255, disagree_rates, color='#8e44ad', linewidth=2,
+             linestyle='--', label=f'Squeezer disagreement rate (sigma={sigma})',
+             marker='s', markersize=4)
+    plt.xlabel('Epsilon (pixel units)', fontsize=11)
+    plt.ylabel('Rate', fontsize=11)
+    plt.title('FGSM Attack Success vs Feature Squeezer Detection Rate\n(squeezer disagreement = potential adversarial detection signal)', fontsize=11)
     plt.legend(fontsize=10)
     plt.grid(True, alpha=0.3)
     plt.ylim(0, 1.05)
     plt.tight_layout()
-    plt.savefig(save_path, dpi=150, bbox_inches=&#x27;tight&#x27;)
-    print(f&#x27;Saved: {save_path}&#x27;)
+    plt.savefig(save_path, dpi=150, bbox_inches='tight')
+    print(f'Saved: {save_path}')
     plt.show()
 
 
-if __name__ == &#x27;__main__&#x27;:
-    torch.manual_seed(42)
-    model = ToyLinear()
-    model.eval()
-    x = torch.rand(64, 1, 28, 28)
-    y = torch.randint(0, 10, (64,))
+if __name__ == '__main__':
+    model, x, y, clean_acc = demo_setup(n_eval=200)
+    print(f'ToyLinear trained on the synthetic demo task: clean accuracy {clean_acc:.3f}; '
+          f'{len(x)} correctly classified held-out images')
     epsilons = [i / 255 for i in range(0, 33, 2)]
 
     sr, dr, rr = analyse_detection_vs_epsilon(model, x, y, epsilons, sigma=1.0)
     plot_detection_vs_attack(epsilons, sr, dr, sigma=1.0)
 
     # Also test sigma=0.5 (weaker squeezer)
-    print(&#x27;\nWeaker squeezer (sigma=0.5):&#x27;)
+    print('\nWeaker squeezer (sigma=0.5):')
     sr2, dr2, rr2 = analyse_detection_vs_epsilon(model, x, y, epsilons, sigma=0.5)
-    print(&#x27;\nKey finding: squeezer disagreement tracks attack success at moderate epsilon.&#x27;)
-    print(&#x27;At low epsilon: attack succeeds but squeezer may miss (the hard detection case).&#x27;)</code></pre>
-<h2 class="sh1">Common Mistakes</h2>
-<h3 class="sh2">Mistake 1</h3>
-<h3 class="sh3">Description</h3>
-<p class="prose">Calling x.requires_grad_(True) on the original input tensor instead of cloning first, which mutates the input in place</p>
-<h3 class="sh3">Why It Happens</h3>
-<p class="prose">The PyTorch autograd API lets you call requires_grad_(True) on any tensor.
-The in-place call on the original tensor seems to work in small examples
-but creates subtle bugs when the same input tensor is reused across multiple
-FGSM calls or when the gradient accumulates across multiple backward passes.</p>
-<h3 class="sh3">Consequence</h3>
-<p class="prose">The gradient from one FGSM call contaminates subsequent calls on the same
-tensor. In batch processing, adversarial examples from different epsilon values
-accumulate incorrect gradients. Adversarial example quality degrades silently --
-no error is thrown, but the perturbations are wrong.</p>
-<h3 class="sh3">Correct Approach</h3>
-<p class="prose">Always use x_req = x.clone().detach().requires_grad_(True). The clone()
-produces a new tensor with the same data; detach() cuts it from any existing
-computation graph; requires_grad_(True) enables gradient tracking on the
-fresh clone. The original x is never modified.</p>
-<h3 class="sh2">Mistake 2</h3>
-<h3 class="sh3">Description</h3>
-<p class="prose">Epsilon unit confusion: specifying epsilon in raw pixel units (0-255) when the model input is normalised to [0, 1]</p>
-<h3 class="sh3">Why It Happens</h3>
-<p class="prose">Research papers report epsilon in pixel units (epsilon=8 meaning 8/255). Engineers
-reading papers and implementing FGSM pass epsilon=8 directly without dividing by 255,
-producing perturbations 255 times larger than intended. The mistake is invisible on
-first inspection -- x_adv is just clipped to [0, 1] -- but the effective epsilon
-is the clip boundary, not the intended value.</p>
-<h3 class="sh3">Consequence</h3>
-<p class="prose">At epsilon=8 on [0, 1] normalised input, torch.clamp clips the vast majority of
-features to 0 or 1. The adversarial example is a heavily clipped artefact, not an
-epsilon=8/255 perturbation. Attack success rate will be anomalously high (because
-the model sees an extreme input), but the result is not a meaningful adversarial example.</p>
-<h3 class="sh3">Correct Approach</h3>
-<p class="prose">Define a clear epsilon convention: either work in [0, 1] space (epsilon=8/255=0.031)
-or in [0, 255] space with explicit conversion before use. The book uses [0, 1]
-normalisation throughout; epsilon is always specified as a fraction of the
-normalised range. Use a named constant (EPSILON_8_255 = 8.0 / 255.0) to make
-the units explicit at the definition site.</p>
-<h3 class="sh2">Mistake 3</h3>
-<h3 class="sh3">Description</h3>
-<p class="prose">Forgetting to clip x_adv to the valid input range, producing out-of-distribution pixels</p>
-<h3 class="sh3">Why It Happens</h3>
-<p class="prose">The FGSM update x_adv = x + epsilon * sign(grad) can push pixel values outside [0, 1]
-near the boundary of the input range (pixels near 0.0 or 1.0 that get perturbed
-downward or upward respectively). Engineers focused on the gradient computation
-skip the clamp step.</p>
-<h3 class="sh3">Consequence</h3>
-<p class="prose">Out-of-distribution pixels (values below 0.0 or above 1.0) are fed to the model.
-Many normalisation layers and preprocessing steps implicitly assume valid input ranges;
-adversarial examples with out-of-range values may produce misleading attack success rates
-that do not reflect what would happen with physically realisable inputs.</p>
-<h3 class="sh3">Correct Approach</h3>
-<p class="prose">Always apply torch.clamp(x_adv, clip_min, clip_max) after computing the perturbation.
-The clip_min and clip_max arguments should match the normalisation used during model
-training. For [0, 1] normalised inputs: torch.clamp(x_adv, 0.0, 1.0). For ImageNet-
-normalised inputs: use per-channel min/max based on the normalisation statistics.</p>
-<h3 class="sh2">Mistake 4</h3>
-<h3 class="sh3">Description</h3>
-<p class="prose">Using FGSM success rate as a model robustness benchmark and concluding a model is robust because FGSM fails</p>
-<h3 class="sh3">Why It Happens</h3>
-<p class="prose">FGSM is the first attack implemented in most adversarial ML tutorials. Engineers run
-FGSM against a trained model, observe low attack success rate, and report &quot;the model
-is adversarially robust to FGSM.&quot; The low attack success rate may be caused by gradient
-masking -- obfuscated or near-zero gradients that make FGSM steps ineffective without
-making the model actually robust.</p>
-<h3 class="sh3">Consequence</h3>
-<p class="prose">Models with gradient masking appear robust to FGSM but are trivially vulnerable to
-PGD and BPDA (backward pass differentiable approximation). Published examples include
-several proposed defences that showed near-zero FGSM success rates yet were broken
-by iterative methods. Shipping a model as &quot;adversarially robust&quot; based on FGSM
-failure is a false security guarantee.</p>
-<h3 class="sh3">Correct Approach</h3>
-<p class="prose">PGD (Section 10.4) with multiple restarts is the correct robustness evaluation standard.
-FGSM failure is a necessary but not sufficient condition for adversarial robustness.
-If a model shows unusually low FGSM success at epsilon values where PGD shows high
-success, investigate gradient masking. The Section 10.4 PGD implementation includes
-a gradient masking diagnostic.</p>
-<h3 class="sh2">Mistake 5</h3>
-<h3 class="sh3">Description</h3>
-<p class="prose">Assuming FGSM adversarial training provides the same robustness as PGD adversarial training</p>
-<h3 class="sh3">Why It Happens</h3>
-<p class="prose">FGSM adversarial training is fast -- one forward-backward pass per training example.
-PGD adversarial training is k times slower. Engineers use FGSM adversarial training
-as a cheaper substitute for PGD adversarial training and expect comparable robustness.</p>
-<h3 class="sh3">Consequence</h3>
-<p class="prose">FGSM adversarially trained models are vulnerable to the &quot;catastrophic overfitting&quot;
-failure mode discovered by Wong et al. 2020: the model learns to defend against the
-specific FGSM direction but becomes more vulnerable to small epsilon attacks from
-other directions. Empirically, FGSM training provides meaningful but substantially
-lower robustness than PGD training at matched epsilon -- typically 15-25 percentage
-points lower certified accuracy at standard benchmarks.</p>
-<h3 class="sh3">Correct Approach</h3>
-<p class="prose">Use FGSM adversarial training only when compute budget prohibits PGD training.
-Evaluate the FGSM-trained model against PGD (Section 10.4) before deployment --
-if PGD success rate is substantially higher than FGSM success rate, the model
-has FGSM-specific overfitting. TRADES (Section 10.15) or Free adversarial training
-(Section 10.15) are better compute-efficient alternatives to bare FGSM training.</p>
-<h2 class="sh1">Section Summary</h2>
-<h3 class="sh2">Compact</h3>
-<p class="prose">FGSM perturbs every input feature by exactly epsilon in the gradient sign direction --
-the solution to the linear programme of maximising loss under an L-infinity constraint.
-It is provably optimal for linear classifiers and locally optimal for neural networks in
-the single step. Single-step optimality is the source of FGSM&#x27;&#x27;s weakness: it does not
-iterate to close the distance to the decision boundary, producing adversarial examples
-that are fragile under input transformation (detectable by feature squeezing at 70-85%
-rate at eps=8/255), moderate in transferability (15-40% to architecturally different
-models), and weaker than PGD at matched epsilon. FGSM&#x27;&#x27;s production role is twofold:
-adversarial training data generation (cheap, diverse gradient directions) and baseline
-attack evaluation (if FGSM fails, investigate gradient masking before claiming robustness).</p>
-<h3 class="sh2">Key Takeaways</h3>
-<ul class="blist"><li>FGSM is the solution to: maximise linearised loss subject to L-infinity constraint -- each feature moves by exactly epsilon in the gradient sign direction</li><li>FGSM is provably optimal for linear classifiers; locally optimal but single-step limited for neural networks</li><li>Production epsilon range for normalised [0,1] images: 4/255 to 8/255; above 16/255 perturbations become visibly noisy</li><li>Targeted FGSM reverses the gradient sign for y_target; requires higher epsilon than untargeted for matched success rate</li><li>FGSM transfers at 15-40% to architecturally mismatched models -- less than PGD because single-step examples are farther from the decision boundary</li><li>Feature squeezing catches 70-85% of FGSM examples at eps=8/255; FGSM is the most detectable gradient-based attack</li><li>FGSM failure is not a robustness benchmark -- gradient masking can suppress FGSM while leaving PGD effective</li></ul>
-<h2 class="sh1">Preview Section 10 04</h2>
-<h3 class="sh2">Title</h3>
-<p class="prose">Section 10.4: PGD -- Projected Gradient Descent</p>
-<h3 class="sh2">Summary</h3>
-<p class="prose">Section 10.4 builds PGD from the FGSM primitive: iterate FGSM with projection back onto
-the epsilon ball after each step. The inner maximisation of the Madry et al. 2018 min-max
-robust optimisation is the PGD loop. The section covers the projection operator for
-L-infinity and L2 balls, step size and iteration count as hyperparameters, random restart
-(initialise from a random point in the epsilon ball to escape local optima), and the claim
-that PGD is the strongest first-order adversary -- the standard against which empirical
-robustness is measured. PGD adversarial training (Section 10.15) uses the PGD inner loop
-as the data generator. The gradient masking diagnostic skipped in Section 10.3 (FGSM
-failure at epsilon where PGD succeeds) is formalised here.</p>
-<h2 class="sh1">Metadata</h2>
-<h3 class="sh2">Cross Chapter References</h3>
-<ul class="blist"><li>Chapter 1 Section 1.9: loss functions (cross-entropy gradient w.r.t. input is FGSM primitive)</li><li>Chapter 2 Section 2.3: backpropagation (gradient computation; chain rule through model layers)</li><li>Section 10.1: Lp norm constraints (L-infinity by construction from sign operation)</li><li>Section 10.2: taxonomy matrix (white-box / untargeted / image cell; targeted and tabular variants)</li></ul>
-<h3 class="sh2">Forward References</h3>
+    print('\nThe eps=0 row is the false-positive rate: squeezing changes the prediction on clean images.')
+    x_adv8 = fgsm(model, x, y, epsilon=8 / 255)
+    with torch.no_grad():
+        fooled = model(x_adv8).argmax(dim=1) != y
+    for sigma, d in ((1.0, dr), (0.5, dr2)):
+        with torch.no_grad():
+            caught = model(gaussian_squeeze(x_adv8[fooled], sigma)).argmax(dim=1) != model(x_adv8[fooled]).argmax(dim=1)
+        print(f'sigma={sigma}: at eps=8/255 squeezing changes the prediction on {caught.float().mean().item():.3f} '
+              f'of the {int(fooled.sum())} successful adversarial examples; on clean images {d[0]:.3f}')
+</code></pre>
+<dl class="fields"><div><dt>Notes</dt><dd>Python 3.12, single quotes throughout per book convention. Requires: torch, numpy, matplotlib. Import fgsm, demo_setup from fgsm_attack.py. Squeezing is implemented inline as Gaussian blur via conv2d.</dd></div></dl>
+<h2 class="sh1">Common mistakes</h2>
+<h3 class="sh2">Calling x.requires_grad_(True) on the original input tensor instead of cloning first, which mutates the input in place</h3>
+<dl class="fields"><div><dt>Why It Happens</dt><dd>The PyTorch autograd API lets you call requires_grad_(True) on any tensor. The in-place call on the original tensor seems to work in small examples but creates subtle bugs when the same input tensor is reused across multiple FGSM calls or when the gradient accumulates across multiple backward passes.</dd></div><div><dt>Consequence</dt><dd>The gradient from one FGSM call contaminates subsequent calls on the same tensor. In batch processing, adversarial examples from different epsilon values accumulate incorrect gradients. Adversarial example quality degrades silently -- no error is thrown, but the perturbations are wrong.</dd></div><div><dt>Correct Approach</dt><dd>Always use x_req = x.clone().detach().requires_grad_(True). The clone() produces a new tensor with the same data; detach() cuts it from any existing computation graph; requires_grad_(True) enables gradient tracking on the fresh clone. The original x is never modified.</dd></div></dl>
+<h3 class="sh2">Epsilon unit confusion: specifying epsilon in raw pixel units (0-255) when the model input is normalised to [0, 1]</h3>
+<dl class="fields"><div><dt>Why It Happens</dt><dd>Research papers report epsilon in pixel units (epsilon=8 meaning 8/255). Engineers reading papers and implementing FGSM pass epsilon=8 directly without dividing by 255, producing perturbations 255 times larger than intended. The mistake is invisible on first inspection -- x_adv is just clipped to [0, 1] -- but the effective epsilon is the clip boundary, not the intended value.</dd></div><div><dt>Consequence</dt><dd>At epsilon=8 on [0, 1] normalised input, torch.clamp clips the vast majority of features to 0 or 1. The adversarial example is a heavily clipped artefact, not an epsilon=8/255 perturbation. Attack success rate will be anomalously high (because the model sees an extreme input), but the result is not a meaningful adversarial example.</dd></div><div><dt>Correct Approach</dt><dd>Define a clear epsilon convention: either work in [0, 1] space (epsilon=8/255=0.031) or in [0, 255] space with explicit conversion before use. The book uses [0, 1] normalisation throughout; epsilon is always specified as a fraction of the normalised range. Use a named constant (EPSILON_8_255 = 8.0 / 255.0) to make the units explicit at the definition site.</dd></div></dl>
+<h3 class="sh2">Forgetting to clip x_adv to the valid input range, producing out-of-distribution pixels</h3>
+<dl class="fields"><div><dt>Why It Happens</dt><dd>The FGSM update x_adv = x + epsilon * sign(grad) can push pixel values outside [0, 1] near the boundary of the input range (pixels near 0.0 or 1.0 that get perturbed downward or upward respectively). Engineers focused on the gradient computation skip the clamp step.</dd></div><div><dt>Consequence</dt><dd>Out-of-distribution pixels (values below 0.0 or above 1.0) are fed to the model. Many normalisation layers and preprocessing steps implicitly assume valid input ranges; adversarial examples with out-of-range values may produce misleading attack success rates that do not reflect what would happen with physically realisable inputs.</dd></div><div><dt>Correct Approach</dt><dd>Always apply torch.clamp(x_adv, clip_min, clip_max) after computing the perturbation. The clip_min and clip_max arguments should match the normalisation used during model training. For [0, 1] normalised inputs: torch.clamp(x_adv, 0.0, 1.0). For ImageNet-normalised inputs: use per-channel min/max based on the normalisation statistics.</dd></div></dl>
+<h3 class="sh2">Using FGSM success rate as a model robustness benchmark and concluding a model is robust because FGSM fails</h3>
+<dl class="fields"><div><dt>Why It Happens</dt><dd>FGSM is the first attack implemented in most adversarial ML tutorials. Engineers run FGSM against a trained model, observe low attack success rate, and report "the model is adversarially robust to FGSM." The low attack success rate may be caused by gradient masking -- obfuscated or near-zero gradients that make FGSM steps ineffective without making the model actually robust.</dd></div><div><dt>Consequence</dt><dd>Models with gradient masking appear robust to FGSM but are trivially vulnerable to PGD and BPDA (backward pass differentiable approximation). Published examples include several proposed defences that showed near-zero FGSM success rates yet were broken by iterative methods. Shipping a model as "adversarially robust" based on FGSM failure is a false security guarantee.</dd></div><div><dt>Correct Approach</dt><dd>PGD (Section 10.4) with multiple restarts is the correct robustness evaluation standard. FGSM failure is a necessary but not sufficient condition for adversarial robustness. If a model shows unusually low FGSM success at epsilon values where PGD shows high success, investigate gradient masking. The Section 10.4 PGD implementation includes a gradient masking diagnostic.</dd></div></dl>
+<h3 class="sh2">Assuming FGSM adversarial training provides the same robustness as PGD adversarial training</h3>
+<dl class="fields"><div><dt>Why It Happens</dt><dd>FGSM adversarial training is fast -- one forward-backward pass per training example. PGD adversarial training is k times slower. Engineers use FGSM adversarial training as a cheaper substitute for PGD adversarial training and expect comparable robustness.</dd></div><div><dt>Consequence</dt><dd>FGSM adversarially trained models are vulnerable to the "catastrophic overfitting" failure mode discovered by Wong et al. 2020: the model learns to defend against the specific FGSM direction but becomes more vulnerable to small epsilon attacks from other directions. Empirically, FGSM training provides meaningful but substantially lower robustness than PGD training at matched epsilon -- typically 15-25 percentage points lower certified accuracy at standard benchmarks.</dd></div><div><dt>Correct Approach</dt><dd>Use FGSM adversarial training only when compute budget prohibits PGD training. Evaluate the FGSM-trained model against PGD (Section 10.4) before deployment -- if PGD success rate is substantially higher than FGSM success rate, the model has FGSM-specific overfitting. TRADES (Section 10.15) or Free adversarial training (Section 10.15) are better compute-efficient alternatives to bare FGSM training.</dd></div></dl>
+<h2 class="sh1">Section summary</h2>
+<p class="prose">FGSM perturbs every input feature by exactly epsilon in the gradient sign direction -- the solution to the linear programme of maximising loss under an L-infinity constraint. It is provably optimal for linear classifiers and locally optimal for neural networks in the single step. Single-step optimality is the source of FGSM's weakness: it does not iterate to close the distance to the decision boundary, producing adversarial examples that are fragile under input transformation (on the demo task a sigma=1 blur flips back 52% of successful examples at eps=8/255), moderate in transferability (23% at 8/255 and 39% at 16/255 from ToyLinear to ToyMLP), and no stronger than PGD at matched epsilon. FGSM's production role is twofold: adversarial training data generation (cheap, diverse gradient directions) and baseline attack evaluation (if FGSM fails, investigate gradient masking before claiming robustness).</p>
+<h3 class="sh2">Key takeaways</h3>
+<ul class="blist"><li>FGSM is the solution to: maximise linearised loss subject to L-infinity constraint -- each feature moves by exactly epsilon in the gradient sign direction</li><li>FGSM is provably optimal for linear classifiers; locally optimal but single-step limited for neural networks</li><li>Production epsilon range for normalised [0,1] images: 4/255 to 8/255; above 16/255 perturbations become visibly noisy</li><li>Targeted FGSM reverses the gradient sign for y_target; requires higher epsilon than untargeted for matched success rate</li><li>FGSM transfer is moderate and grows with epsilon -- 23% at 8/255 and 39% at 16/255 from ToyLinear to ToyMLP on the demo task; between deep networks the literature finds it below PGD</li><li>A sigma=1 blur flips back 52% of successful FGSM examples at eps=8/255 on the demo task, with no clean image flipped; squeezing is a detection signal, not a guarantee</li><li>FGSM failure is not a robustness benchmark -- gradient masking can suppress FGSM while leaving PGD effective</li></ul>
+<h2 class="sh1">Connections</h2>
+<h3 class="sh2">Cross chapter references</h3>
+<ul class="blist"><li>Chapter 1 Section 1.10: loss functions (cross-entropy gradient w.r.t. input is FGSM primitive)</li><li>Chapter 2 Section 2.5: backpropagation (gradient computation; chain rule through model layers)</li><li>Section 10.1: Lp norm constraints (L-infinity by construction from sign operation)</li><li>Section 10.2: taxonomy matrix (white-box / untargeted / image cell; targeted and tabular variants)</li></ul>
+<h3 class="sh2">Forward references</h3>
 <ul class="blist"><li>Section 10.4: PGD (iterates FGSM primitive with projection; stronger adversary)</li><li>Section 10.5: C&amp;W (minimises perturbation norm directly; most optimal attack)</li><li>Section 10.7: transfer attacks (FGSM transfer rate established here as baseline)</li><li>Section 10.11: feature squeezing (squeezer detection rate against FGSM established here)</li><li>Section 10.15: adversarial training (FGSM as cheap data source; catastrophic overfitting risk)</li></ul>
-<h3 class="sh2">Tags</h3>
-<ul class="blist"><li>fgsm</li><li>fast-gradient-sign-method</li><li>goodfellow-2014</li><li>gradient-sign</li><li>l-infinity</li><li>epsilon-sweep</li><li>targeted-fgsm</li><li>transferability</li><li>feature-squeezing</li><li>adversarial-training-data</li><li>baseline-attack</li><li>gradient-masking</li></ul>
+<div class="box next"><div class="box-label">Next</div>
+<p class="subject">Section 10.4: PGD -- Projected Gradient Descent</p>
+<p class="small">Section 10.4 builds PGD from the FGSM primitive: iterate FGSM with projection back onto the epsilon ball after each step. The inner maximisation of the Madry et al. 2018 min-max robust optimisation is the PGD loop. The section covers the projection operator for L-infinity and L2 balls, step size and iteration count as hyperparameters, random restart (initialise from a random point in the epsilon ball to escape local optima), and the claim that PGD is the strongest first-order adversary -- the standard against which empirical robustness is measured. PGD adversarial training (Section 10.15) uses the PGD inner loop as the data generator. The gradient masking diagnostic skipped in Section 10.3 (FGSM failure at epsilon where PGD succeeds) is formalised here.</p>
+<button class="start" onclick="load('s10_04')">Continue to 10.04 →</button>
+</div>
 </article>

@@ -1,149 +1,129 @@
 <article>
 <header class="sec-header">
-<div class="badge">Chapter 2 · Section 14 · ~6 pages</div>
+<div class="badge">Chapter 2 · Section 14</div>
 <h1>Training Dynamics and Hyperparameter Tuning</h1>
 <div class="tags"><span class="tag">training-dynamics</span><span class="tag">hyperparameter-tuning</span><span class="tag">early-stopping</span><span class="tag">data-augmentation</span><span class="tag">learning-curves</span><span class="tag">grid-search</span></div>
 </header>
 <h2 class="sh1">Overview</h2>
-<p class="prose">Training neural networks is an iterative process where you monitor learning
-curves, diagnose problems, tune hyperparameters, and apply regularization
-techniques strategically. This section brings together everything from
-Sections 02_10-02_13 into a coherent training workflow.
-
-You&#x27;ll master reading learning curves to diagnose overfitting/underfitting,
-implement early stopping (simplest regularization - no hyperparameters),
-apply data augmentation to artificially expand training data, systematically
-tune hyperparameters (learning rate, regularization strength, dropout rate),
-combine multiple regularization techniques effectively, and build complete
-training pipelines that produce production-ready models.
-
-This is where theory meets practice: taking all the techniques you&#x27;ve
-learned and orchestrating them into a training system that works.</p>
-<h2 class="sh1">Learning Objectives</h2>
-<h3 class="sh2">Conceptual</h3>
+<aside class="callout note"><div class="box-label">About the Figures</div><p class="prose">Figures in this section that are neither printed by its own code nor attributed to a named source are illustrative values chosen to show the method, not measurements.</p></aside>
+<p class="prose">Training neural networks is an iterative process where you monitor learning curves, diagnose problems, tune hyperparameters, and apply regularization techniques strategically. This section brings together everything from Sections 02_10-02_13 into a coherent training workflow.</p>
+<p class="prose">You'll master reading learning curves to diagnose overfitting/underfitting, implement early stopping (simplest regularization - no hyperparameters), apply data augmentation to artificially expand training data, systematically tune hyperparameters (learning rate, regularization strength, dropout rate), combine multiple regularization techniques effectively, and build complete training pipelines whose models you can evaluate before deployment.</p>
+<p class="prose">This is where theory meets practice: taking all the techniques you've learned and orchestrating them into a training system that works.</p>
+<div class="box objectives"><div class="box-label">Learning objectives</div>
+<div class="group">Conceptual</div>
 <ul class="blist"><li>Understand training dynamics: how loss evolves, when to stop</li><li>Read learning curves to diagnose problems</li><li>Know hyperparameter importance ranking (learning rate &gt; all)</li><li>Understand when to combine vs when to simplify</li><li>Grasp early stopping as implicit regularization</li><li>Connect data augmentation to generalization</li></ul>
-<h3 class="sh2">Practical</h3>
+<div class="group">Practical</div>
 <ul class="blist"><li>Implement early stopping with patience mechanism</li><li>Build data augmentation pipelines for images/text</li><li>Perform grid search and random search systematically</li><li>Tune hyperparameters on validation set (never test set)</li><li>Combine L2 + dropout + early stopping effectively</li><li>Build complete training framework with all techniques</li></ul>
-<h3 class="sh2">Security Focused</h3>
-<ul class="blist"><li>Early stopping can preserve backdoors (stops before overwrite)</li><li>Data augmentation dilutes poisoning attacks (10x augmentation = 10x dilution)</li><li>Hyperparameter settings affect adversarial robustness</li><li>Validation set bias in hyperparameter tuning</li></ul>
+<div class="group">Security focused</div>
+<ul class="blist"><li>Early stopping can preserve backdoors (stops before overwrite)</li><li>Data augmentation does not dilute poisoning by itself: poisoned samples are augmented too</li><li>Hyperparameter settings affect adversarial robustness</li><li>Validation set bias in hyperparameter tuning</li></ul>
+</div>
 <h2 class="sh1">Prerequisites</h2>
 <ul class="blist"><li>Sections 02_10-02_13 (all regularization techniques)</li><li>Understanding of train/val/test split</li><li>Experience with basic training loops</li></ul>
 <h2 class="sh1">Learning Curves</h2>
 <h3 class="sh2">What Learning Curves Reveal</h3>
-<h3 class="sh3">Healthy Training</h3>
-<p class="prose">Characteristics:
-- Both train and val loss decrease smoothly
-- Small gap between train and val (&lt;0.05)
-- Both curves converging to similar value
-- No sudden spikes or oscillations
-
-Example:
+<h4 class="sh3">Healthy Training</h4>
+<p class="prose">Characteristics:</p>
+<ul class="blist"><li>Both train and val loss decrease smoothly</li><li>Small gap between train and val (&lt;0.05)</li><li>Both curves converging to similar value</li><li>No sudden spikes or oscillations</li></ul>
+<pre class="code" data-lang="text"><code>Example:
 Epoch | Train Loss | Val Loss | Gap
 ------|------------|----------|-----
    10 |   0.45     |   0.48   | 0.03
    20 |   0.28     |   0.30   | 0.02
    30 |   0.15     |   0.17   | 0.02
    40 |   0.09     |   0.10   | 0.01
-
-Diagnosis: Training well, model generalizing</p>
-<h3 class="sh3">Overfitting</h3>
-<p class="prose">Characteristics:
-- Train loss keeps decreasing
-- Val loss plateaus or increases
-- Large and growing gap (&gt;0.15)
-
-Example:
+</code></pre>
+<p class="prose">Diagnosis: Training well, model generalizing</p>
+<h4 class="sh3">Overfitting</h4>
+<p class="prose">Characteristics:</p>
+<ul class="blist"><li>Train loss keeps decreasing</li><li>Val loss plateaus or increases</li><li>Large and growing gap (&gt;0.15)</li></ul>
+<pre class="code" data-lang="text"><code>Example:
 Epoch | Train Loss | Val Loss | Gap
 ------|------------|----------|-----
    10 |   0.45     |   0.48   | 0.03
    20 |   0.25     |   0.35   | 0.10
    30 |   0.10     |   0.42   | 0.32
    40 |   0.03     |   0.55   | 0.52
-
-Diagnosis: Memorizing training data, need regularization</p>
-<h3 class="sh3">Underfitting</h3>
-<p class="prose">Characteristics:
-- Both losses high
-- Both losses plateau early
-- Small gap but poor performance
-
-Example:
+</code></pre>
+<p class="prose">Diagnosis: Memorizing training data, need regularization</p>
+<h4 class="sh3">Underfitting</h4>
+<p class="prose">Characteristics:</p>
+<ul class="blist"><li>Both losses high</li><li>Both losses plateau early</li><li>Small gap but poor performance</li></ul>
+<pre class="code" data-lang="text"><code>Example:
 Epoch | Train Loss | Val Loss | Gap
 ------|------------|----------|-----
    10 |   0.65     |   0.67   | 0.02
    20 |   0.62     |   0.65   | 0.03
    30 |   0.61     |   0.64   | 0.03
    40 |   0.61     |   0.64   | 0.03
-
-Diagnosis: Model too simple, increase capacity</p>
-<h3 class="sh3">Unstable Training</h3>
-<p class="prose">Characteristics:
-- Loss oscillates wildly
-- Sudden spikes
-- NaN or Inf values
-
-Diagnosis: Learning rate too high or gradient explosion</p>
+</code></pre>
+<p class="prose">Diagnosis: Model too simple, increase capacity</p>
+<h4 class="sh3">Unstable Training</h4>
+<p class="prose">Characteristics:</p>
+<ul class="blist"><li>Loss oscillates wildly</li><li>Sudden spikes</li><li>NaN or Inf values</li></ul>
+<p class="prose">Diagnosis: Learning rate too high or gradient explosion</p>
 <h3 class="sh2">Implementation</h3>
-<pre class="code"><code>import matplotlib.pyplot as plt
+<pre class="code" data-lang="python"><code>import numpy as np
+
+import matplotlib.pyplot as plt
 
 def plot_learning_curves(history, save_path=None):
-    &quot;&quot;&quot;
+    """
     Visualize training and validation curves with diagnostics.
     
     Parameters:
-    - history: dict with &#x27;train_loss&#x27;, &#x27;val_loss&#x27;, &#x27;train_acc&#x27;, &#x27;val_acc&#x27;
+    - history: dict with 'train_loss', 'val_loss', 'train_acc', 'val_acc'
     - save_path: optional path to save figure
-    &quot;&quot;&quot;
-    epochs = range(1, len(history[&#x27;train_loss&#x27;]) + 1)
+    """
+    epochs = range(1, len(history['train_loss']) + 1)
     
     fig, axes = plt.subplots(2, 2, figsize=(14, 10))
     
     # Loss curves
     ax = axes[0, 0]
-    ax.plot(epochs, history[&#x27;train_loss&#x27;], &#x27;b-&#x27;, linewidth=2, label=&#x27;Training Loss&#x27;)
-    ax.plot(epochs, history[&#x27;val_loss&#x27;], &#x27;r-&#x27;, linewidth=2, label=&#x27;Validation Loss&#x27;)
-    ax.set_xlabel(&#x27;Epoch&#x27;, fontsize=12)
-    ax.set_ylabel(&#x27;Loss&#x27;, fontsize=12)
-    ax.set_title(&#x27;Loss Curves&#x27;, fontsize=14, fontweight=&#x27;bold&#x27;)
+    ax.plot(epochs, history['train_loss'], 'b-', linewidth=2, label='Training Loss')
+    ax.plot(epochs, history['val_loss'], 'r-', linewidth=2, label='Validation Loss')
+    ax.set_xlabel('Epoch', fontsize=12)
+    ax.set_ylabel('Loss', fontsize=12)
+    ax.set_title('Loss Curves', fontsize=14, fontweight='bold')
     ax.legend(fontsize=11)
     ax.grid(True, alpha=0.3)
     
     # Accuracy curves
     ax = axes[0, 1]
-    ax.plot(epochs, history[&#x27;train_acc&#x27;], &#x27;b-&#x27;, linewidth=2, label=&#x27;Training Accuracy&#x27;)
-    ax.plot(epochs, history[&#x27;val_acc&#x27;], &#x27;r-&#x27;, linewidth=2, label=&#x27;Validation Accuracy&#x27;)
-    ax.set_xlabel(&#x27;Epoch&#x27;, fontsize=12)
-    ax.set_ylabel(&#x27;Accuracy&#x27;, fontsize=12)
-    ax.set_title(&#x27;Accuracy Curves&#x27;, fontsize=14, fontweight=&#x27;bold&#x27;)
+    ax.plot(epochs, history['train_acc'], 'b-', linewidth=2, label='Training Accuracy')
+    ax.plot(epochs, history['val_acc'], 'r-', linewidth=2, label='Validation Accuracy')
+    ax.set_xlabel('Epoch', fontsize=12)
+    ax.set_ylabel('Accuracy', fontsize=12)
+    ax.set_title('Accuracy Curves', fontsize=14, fontweight='bold')
     ax.legend(fontsize=11)
     ax.grid(True, alpha=0.3)
     
     # Train-Val Gap over time
     ax = axes[1, 0]
-    gaps = [v - t for t, v in zip(history[&#x27;train_loss&#x27;], history[&#x27;val_loss&#x27;])]
-    ax.plot(epochs, gaps, &#x27;g-&#x27;, linewidth=2)
-    ax.axhline(y=0.05, color=&#x27;orange&#x27;, linestyle=&#x27;--&#x27;, label=&#x27;Warning threshold (0.05)&#x27;)
-    ax.axhline(y=0.15, color=&#x27;red&#x27;, linestyle=&#x27;--&#x27;, label=&#x27;Danger threshold (0.15)&#x27;)
-    ax.set_xlabel(&#x27;Epoch&#x27;, fontsize=12)
-    ax.set_ylabel(&#x27;Val Loss - Train Loss&#x27;, fontsize=12)
-    ax.set_title(&#x27;Overfitting Gap&#x27;, fontsize=14, fontweight=&#x27;bold&#x27;)
+    gaps = [v - t for t, v in zip(history['train_loss'], history['val_loss'])]
+    ax.plot(epochs, gaps, 'g-', linewidth=2)
+    ax.axhline(y=0.05, color='orange', linestyle='--', label='Warning threshold (0.05)')
+    ax.axhline(y=0.15, color='red', linestyle='--', label='Danger threshold (0.15)')
+    ax.set_xlabel('Epoch', fontsize=12)
+    ax.set_ylabel('Val Loss - Train Loss', fontsize=12)
+    ax.set_title('Overfitting Gap', fontsize=14, fontweight='bold')
     ax.legend(fontsize=10)
     ax.grid(True, alpha=0.3)
     
     # Gradient of validation loss (rate of change)
     ax = axes[1, 1]
-    val_gradient = np.gradient(history[&#x27;val_loss&#x27;])
-    ax.plot(epochs, val_gradient, &#x27;purple&#x27;, linewidth=2)
-    ax.axhline(y=0, color=&#x27;black&#x27;, linestyle=&#x27;-&#x27;, alpha=0.3)
-    ax.set_xlabel(&#x27;Epoch&#x27;, fontsize=12)
-    ax.set_ylabel(&#x27;∆(Val Loss) / ∆(Epoch)&#x27;, fontsize=12)
-    ax.set_title(&#x27;Validation Loss Gradient&#x27;, fontsize=14, fontweight=&#x27;bold&#x27;)
+    val_gradient = np.gradient(history['val_loss'])
+    ax.plot(epochs, val_gradient, 'purple', linewidth=2)
+    ax.axhline(y=0, color='black', linestyle='-', alpha=0.3)
+    ax.set_xlabel('Epoch', fontsize=12)
+    ax.set_ylabel('∆(Val Loss) / ∆(Epoch)', fontsize=12)
+    ax.set_title('Validation Loss Gradient', fontsize=14, fontweight='bold')
     ax.grid(True, alpha=0.3)
     
     plt.tight_layout()
     
     if save_path:
-        plt.savefig(save_path, dpi=150, bbox_inches=&#x27;tight&#x27;)
+        plt.savefig(save_path, dpi=150, bbox_inches='tight')
     
     plt.show()
     
@@ -151,80 +131,72 @@ def plot_learning_curves(history, save_path=None):
     _diagnose_training(history)
 
 def _diagnose_training(history):
-    &quot;&quot;&quot;Automated diagnosis of training dynamics&quot;&quot;&quot;
-    final_train = history[&#x27;train_loss&#x27;][-1]
-    final_val = history[&#x27;val_loss&#x27;][-1]
+    """Automated diagnosis of training dynamics"""
+    final_train = history['train_loss'][-1]
+    final_val = history['val_loss'][-1]
     gap = final_val - final_train
     
-    best_val = min(history[&#x27;val_loss&#x27;])
-    best_epoch = history[&#x27;val_loss&#x27;].index(best_val) + 1
-    epochs_since_best = len(history[&#x27;val_loss&#x27;]) - best_epoch
+    best_val = min(history['val_loss'])
+    best_epoch = history['val_loss'].index(best_val) + 1
+    epochs_since_best = len(history['val_loss']) - best_epoch
     
-    print(&quot;\n&quot; + &quot;=&quot;*60)
-    print(&quot;TRAINING DIAGNOSTICS&quot;)
-    print(&quot;=&quot;*60)
-    print(f&quot;Final Training Loss:   {final_train:.4f}&quot;)
-    print(f&quot;Final Validation Loss: {final_val:.4f}&quot;)
-    print(f&quot;Train-Val Gap:         {gap:.4f}&quot;)
-    print(f&quot;Best Val Loss:         {best_val:.4f} (epoch {best_epoch})&quot;)
-    print(f&quot;Epochs Since Best:     {epochs_since_best}&quot;)
-    print(&quot;-&quot;*60)
+    print("\n" + "="*60)
+    print("TRAINING DIAGNOSTICS")
+    print("="*60)
+    print(f"Final Training Loss:   {final_train:.4f}")
+    print(f"Final Validation Loss: {final_val:.4f}")
+    print(f"Train-Val Gap:         {gap:.4f}")
+    print(f"Best Val Loss:         {best_val:.4f} (epoch {best_epoch})")
+    print(f"Epochs Since Best:     {epochs_since_best}")
+    print("-"*60)
     
     # Diagnosis
     if gap &gt; 0.15:
-        print(&quot;⚠️  SEVERE OVERFITTING&quot;)
-        print(&quot;   Recommendations:&quot;)
-        print(&quot;   - Add regularization (L2 λ=0.01, Dropout p=0.5)&quot;)
-        print(&quot;   - Get more training data&quot;)
-        print(&quot;   - Use data augmentation&quot;)
-        print(&quot;   - Reduce model capacity&quot;)
+        print("⚠️  SEVERE OVERFITTING")
+        print("   Recommendations:")
+        print("   - Add regularization (L2 λ=0.01, Dropout p=0.5)")
+        print("   - Get more training data")
+        print("   - Use data augmentation")
+        print("   - Reduce model capacity")
     elif gap &gt; 0.05:
-        print(&quot;⚠️  MODERATE OVERFITTING&quot;)
-        print(&quot;   Recommendations:&quot;)
-        print(&quot;   - Increase regularization strength&quot;)
-        print(&quot;   - Add early stopping (patience=10)&quot;)
+        print("⚠️  MODERATE OVERFITTING")
+        print("   Recommendations:")
+        print("   - Increase regularization strength")
+        print("   - Add early stopping (patience=10)")
     elif final_train &gt; 0.3 and final_val &gt; 0.3:
-        print(&quot;⚠️  UNDERFITTING&quot;)
-        print(&quot;   Recommendations:&quot;)
-        print(&quot;   - Increase model capacity (more layers/neurons)&quot;)
-        print(&quot;   - Train longer&quot;)
-        print(&quot;   - Decrease regularization&quot;)
-        print(&quot;   - Increase learning rate&quot;)
+        print("⚠️  UNDERFITTING")
+        print("   Recommendations:")
+        print("   - Increase model capacity (more layers/neurons)")
+        print("   - Train longer")
+        print("   - Decrease regularization")
+        print("   - Increase learning rate")
     elif epochs_since_best &gt; 20:
-        print(&quot;⚠️  TRAINING SHOULD HAVE STOPPED&quot;)
-        print(&quot;   Recommendations:&quot;)
-        print(&quot;   - Use early stopping (patience=10-20)&quot;)
-        print(&quot;   - You&#x27;ve trained 20+ epochs past best validation loss&quot;)
+        print("⚠️  TRAINING SHOULD HAVE STOPPED")
+        print("   Recommendations:")
+        print("   - Use early stopping (patience=10-20)")
+        print("   - You've trained 20+ epochs past best validation loss")
     else:
-        print(&quot;✅ HEALTHY TRAINING&quot;)
-        print(&quot;   Model is generalizing well&quot;)
+        print("✅ HEALTHY TRAINING")
+        print("   Model is generalizing well")
     
-    print(&quot;=&quot;*60 + &quot;\n&quot;)</code></pre>
+    print("="*60 + "\n")
+</code></pre>
 <h2 class="sh1">Early Stopping</h2>
 <h3 class="sh2">Motivation</h3>
-<h3 class="sh3">The Problem</h3>
-<p class="prose">Training too long → overfitting increases
-Stopping too early → model hasn&#x27;t learned enough
-
+<dl class="fields"><div><dt>The Problem</dt><dd>Training too long → overfitting increases
+Stopping too early → model hasn't learned enough
 Observation: Validation loss stops improving before training loss
-
-Solution: Monitor validation loss, stop when it stops improving</p>
-<h3 class="sh3">Simplest Regularization</h3>
-<p class="prose">Early stopping advantages:
-- No hyperparameters (except patience)
-- Always helps (can&#x27;t hurt)
-- Saves training time
-- Prevents overfitting automatically</p>
-<h3 class="sh3">Analogy</h3>
-<p class="prose">Like baking a cake:
-- Underbaked (stopped too early): Still raw inside
-- Perfect: Just right, stop when done
-- Overbaked (trained too long): Burnt, dried out
-
-Early stopping = taking cake out at perfect moment</p>
+Solution: Monitor validation loss, stop when it stops improving</dd></div></dl>
+<h4 class="sh3">Simplest Regularization</h4>
+<p class="prose">Early stopping advantages:</p>
+<ul class="blist"><li>No hyperparameters (except patience)</li><li>Always helps (can't hurt)</li><li>Saves training time</li><li>Prevents overfitting automatically</li></ul>
+<h4 class="sh3">Analogy</h4>
+<p class="prose">Like baking a cake:</p>
+<ul class="blist"><li>Underbaked (stopped too early): Still raw inside</li><li>Perfect: Just right, stop when done</li><li>Overbaked (trained too long): Burnt, dried out</li></ul>
+<p class="prose">Early stopping = taking cake out at perfect moment</p>
 <h3 class="sh2">Algorithm</h3>
-<h3 class="sh3">Pseudocode</h3>
-<p class="prose">best_val_loss = infinity
+<h4 class="sh3">Pseudocode</h4>
+<pre class="code" data-lang="text"><code>best_val_loss = infinity
 patience_counter = 0
 patience = 10  # How many epochs to wait
 
@@ -242,46 +214,41 @@ for epoch in range(max_epochs):
         patience_counter += 1
     
     if patience_counter &gt;= patience:
-        print(f&quot;Early stopping at epoch {epoch}&quot;)
+        print(f"Early stopping at epoch {epoch}")
         restore_best_checkpoint()
-        break</p>
-<h3 class="sh3">Key Parameters</h3>
-<p class="prose">patience: How many epochs to wait without improvement
-- patience = 5: Aggressive (stops quickly)
-- patience = 10: Standard
-- patience = 20: Conservative (waits longer)
-- patience = 50: Very patient
-
-min_delta: Minimum improvement to count as progress
-- min_delta = 0.0: Any improvement counts
-- min_delta = 0.001: Must improve by at least 0.001
-
-Use min_delta to ignore noise/fluctuations</p>
+        break
+</code></pre>
+<h4 class="sh3">Key Parameters</h4>
+<p class="prose">patience: How many epochs to wait without improvement</p>
+<ul class="blist"><li>patience = 5: Aggressive (stops quickly)</li><li>patience = 10: Standard</li><li>patience = 20: Conservative (waits longer)</li><li>patience = 50: Very patient</li></ul>
+<p class="prose">min_delta: Minimum improvement to count as progress</p>
+<ul class="blist"><li>min_delta = 0.0: Any improvement counts</li><li>min_delta = 0.001: Must improve by at least 0.001</li></ul>
+<p class="prose">Use min_delta to ignore noise/fluctuations</p>
 <h3 class="sh2">Implementation</h3>
-<pre class="code"><code>import copy
+<pre class="code" data-lang="python"><code>import copy
 
 class EarlyStopping:
-    &quot;&quot;&quot;
+    """
     Early stopping: halt training when validation loss stops improving.
     
     Parameters:
     - patience: epochs to wait before stopping (default: 10)
     - min_delta: minimum improvement to reset patience (default: 0.0)
-    - mode: &#x27;min&#x27; or &#x27;max&#x27; (minimize or maximize metric)
-    &quot;&quot;&quot;
+    - mode: 'min' or 'max' (minimize or maximize metric)
+    """
     
-    def __init__(self, patience=10, min_delta=0.0, mode=&#x27;min&#x27;):
+    def __init__(self, patience=10, min_delta=0.0, mode='min'):
         self.patience = patience
         self.min_delta = min_delta
         self.mode = mode
         
-        self.best_score = np.inf if mode == &#x27;min&#x27; else -np.inf
+        self.best_score = np.inf if mode == 'min' else -np.inf
         self.counter = 0
         self.best_model_state = None
         self.stopped_epoch = 0
     
     def __call__(self, current_score, model, epoch):
-        &quot;&quot;&quot;
+        """
         Check if should stop training.
         
         Parameters:
@@ -291,7 +258,7 @@ class EarlyStopping:
         
         Returns:
         - should_stop: boolean indicating whether to stop
-        &quot;&quot;&quot;
+        """
         if self._is_improvement(current_score):
             # Improvement: save model, reset counter
             self.best_score = current_score
@@ -303,11 +270,11 @@ class EarlyStopping:
             self.counter += 1
             
             if self.counter &gt;= self.patience:
-                print(f&quot;\n{&#x27;=&#x27;*60}&quot;)
-                print(f&quot;Early stopping triggered at epoch {epoch}&quot;)
-                print(f&quot;Best score: {self.best_score:.4f}&quot;)
-                print(f&quot;Restoring best model from {self.patience} epochs ago&quot;)
-                print(f&quot;{&#x27;=&#x27;*60}\n&quot;)
+                print(f"\n{'='*60}")
+                print(f"Early stopping triggered at epoch {epoch}")
+                print(f"Best score: {self.best_score:.4f}")
+                print(f"Restoring best model from {self.patience} epochs ago")
+                print(f"{'='*60}\n")
                 
                 self._restore_model(model)
                 self.stopped_epoch = epoch
@@ -316,29 +283,30 @@ class EarlyStopping:
             return False
     
     def _is_improvement(self, current_score):
-        &quot;&quot;&quot;Check if current score is better than best&quot;&quot;&quot;
-        if self.mode == &#x27;min&#x27;:
+        """Check if current score is better than best"""
+        if self.mode == 'min':
             return current_score &lt; (self.best_score - self.min_delta)
-        else:  # mode == &#x27;max&#x27;
+        else:  # mode == 'max'
             return current_score &gt; (self.best_score + self.min_delta)
     
     def _save_model(self, model):
-        &quot;&quot;&quot;Save model parameters&quot;&quot;&quot;
+        """Save model parameters"""
         return copy.deepcopy(model.get_parameters())
     
     def _restore_model(self, model):
-        &quot;&quot;&quot;Restore best model parameters&quot;&quot;&quot;
+        """Restore best model parameters"""
         if self.best_model_state is not None:
             params = model.get_parameters()
             for name, value in self.best_model_state.items():
                 params[name][:] = value
     
     def __repr__(self):
-        return f&quot;EarlyStopping(patience={self.patience}, &quot; \
-               f&quot;min_delta={self.min_delta}, mode=&#x27;{self.mode}&#x27;)&quot;</code></pre>
+        return f"EarlyStopping(patience={self.patience}, " \
+               f"min_delta={self.min_delta}, mode='{self.mode}')"
+</code></pre>
 <h3 class="sh2">Usage Example</h3>
-<p class="prose"># Initialize early stopping
-early_stopping = EarlyStopping(patience=10, min_delta=0.001, mode=&#x27;min&#x27;)
+<pre class="code" data-lang="python"><code># Initialize early stopping
+early_stopping = EarlyStopping(patience=10, min_delta=0.001, mode='min')
 
 # Training loop
 for epoch in range(max_epochs):
@@ -348,70 +316,48 @@ for epoch in range(max_epochs):
     # Validate
     val_loss, val_acc = evaluate(network, val_loader)
     
-    print(f&quot;Epoch {epoch+1:3d}: train_loss={train_loss:.4f}, &quot;
-          f&quot;val_loss={val_loss:.4f}, val_acc={val_acc:.3f}&quot;)
+    print(f"Epoch {epoch+1:3d}: train_loss={train_loss:.4f}, "
+          f"val_loss={val_loss:.4f}, val_acc={val_acc:.3f}")
     
     # Check early stopping
     if early_stopping(val_loss, network, epoch+1):
         break
 
 # Training complete (either max_epochs or early stopped)
-print(f&quot;\nTraining completed at epoch {epoch+1}&quot;)
-print(f&quot;Best validation loss: {early_stopping.best_score:.4f}&quot;)</p>
+print(f"\nTraining completed at epoch {epoch+1}")
+print(f"Best validation loss: {early_stopping.best_score:.4f}")
+</code></pre>
 <h2 class="sh1">Data Augmentation</h2>
 <h3 class="sh2">Motivation</h3>
-<h3 class="sh3">Fundamental Principle</h3>
-<p class="prose">More data = Better generalization
-
-But: Collecting labeled data is expensive
-- Time: Manual labeling takes weeks/months
-- Money: Labelers cost $$$
-- Expertise: Some domains need experts (medical imaging)
-
-Solution: Generate new training samples from existing ones</p>
-<h3 class="sh3">Label Preserving Transformations</h3>
-<p class="prose">Key constraint: Augmentation must preserve label
-
-Good (image classification):
-- Rotate cat image 15° → Still a cat ✓
-- Flip dog horizontally → Still a dog ✓
-- Adjust brightness → Object identity preserved ✓
-
-Bad (breaks labels):
-- Rotate digit &#x27;6&#x27; 180° → Becomes &#x27;9&#x27; ✗
-- Flip text horizontally → Unreadable ✗
-- Extreme distortion → Unrecognizable ✗</p>
+<h4 class="sh3">Fundamental Principle</h4>
+<p class="prose">More data = Better generalization</p>
+<p class="prose">But: Collecting labeled data is expensive</p>
+<ul class="blist"><li>Time: Manual labeling takes weeks/months</li><li>Money: Labelers cost $$$</li><li>Expertise: Some domains need experts (medical imaging)</li></ul>
+<p class="prose">Solution: Generate new training samples from existing ones</p>
+<h4 class="sh3">Label Preserving Transformations</h4>
+<p class="prose">Key constraint: Augmentation must preserve label</p>
+<p class="prose">Good (image classification):</p>
+<ul class="blist"><li>Rotate cat image 15° → Still a cat ✓</li><li>Flip dog horizontally → Still a dog ✓</li><li>Adjust brightness → Object identity preserved ✓</li></ul>
+<p class="prose">Bad (breaks labels):</p>
+<ul class="blist"><li>Rotate digit '6' 180° → Becomes '9' ✗</li><li>Flip text horizontally → Unreadable ✗</li><li>Extreme distortion → Unrecognizable ✗</li></ul>
 <h3 class="sh2">Image Augmentation</h3>
-<h3 class="sh3">Common Transformations</h3>
-<p class="prose">Geometric:
-- Random rotation: ±15° to ±30°
-- Random translation: ±10% of image size
-- Random scaling: 0.8x to 1.2x
-- Horizontal flip (not vertical usually)
-- Random crop and resize
-
-Photometric:
-- Brightness adjustment: ±20%
-- Contrast adjustment: ±20%
-- Saturation adjustment: ±20%
-- Hue shift: ±10°
-- Gaussian noise: σ=0.01
-- Gaussian blur: σ=1-2
-
-Advanced:
-- Cutout: random rectangular mask
-- Mixup: blend two images
-- CutMix: paste patch from another image</p>
-<h3 class="sh3">Implementation</h3>
-<pre class="code"><code>import numpy as np
+<h4 class="sh3">Common Transformations</h4>
+<p class="prose">Geometric:</p>
+<ul class="blist"><li>Random rotation: ±15° to ±30°</li><li>Random translation: ±10% of image size</li><li>Random scaling: 0.8x to 1.2x</li><li>Horizontal flip (not vertical usually)</li><li>Random crop and resize</li></ul>
+<p class="prose">Photometric:</p>
+<ul class="blist"><li>Brightness adjustment: ±20%</li><li>Contrast adjustment: ±20%</li><li>Saturation adjustment: ±20%</li><li>Hue shift: ±10°</li><li>Gaussian noise: σ=0.01</li><li>Gaussian blur: σ=1-2</li></ul>
+<p class="prose">Advanced:</p>
+<ul class="blist"><li>Cutout: random rectangular mask</li><li>Mixup: blend two images</li><li>CutMix: paste patch from another image</li></ul>
+<h4 class="sh3">Implementation</h4>
+<pre class="code" data-lang="python"><code>import numpy as np
 from scipy.ndimage import rotate, shift
 
 class ImageAugmenter:
-    &quot;&quot;&quot;
+    """
     Image augmentation for training.
     
     Applies random transformations to images while preserving labels.
-    &quot;&quot;&quot;
+    """
     
     def __init__(self, rotation_range=15, translation_range=0.1,
                 brightness_range=0.2, horizontal_flip=True):
@@ -421,7 +367,7 @@ class ImageAugmenter:
         self.horizontal_flip = horizontal_flip
     
     def augment(self, image):
-        &quot;&quot;&quot;
+        """
         Apply random augmentations to single image.
         
         Parameters:
@@ -429,11 +375,11 @@ class ImageAugmenter:
         
         Returns:
         - augmented: transformed image (same shape)
-        &quot;&quot;&quot;
+        """
         # Random rotation
         if self.rotation_range &gt; 0:
             angle = np.random.uniform(-self.rotation_range, self.rotation_range)
-            image = rotate(image, angle, reshape=False, mode=&#x27;nearest&#x27;)
+            image = rotate(image, angle, reshape=False, mode='nearest')
         
         # Random translation
         if self.translation_range &gt; 0:
@@ -448,7 +394,7 @@ class ImageAugmenter:
             else:
                 shift_vector = [shift_y, shift_x]
             
-            image = shift(image, shift_vector, mode=&#x27;nearest&#x27;)
+            image = shift(image, shift_vector, mode='nearest')
         
         # Random horizontal flip
         if self.horizontal_flip and np.random.rand() &gt; 0.5:
@@ -463,10 +409,11 @@ class ImageAugmenter:
         return image
     
     def augment_batch(self, images):
-        &quot;&quot;&quot;Augment entire batch&quot;&quot;&quot;
-        return np.array([self.augment(img) for img in images])</code></pre>
-<h3 class="sh3">Training Integration</h3>
-<p class="prose"># Create augmenter
+        """Augment entire batch"""
+        return np.array([self.augment(img) for img in images])
+</code></pre>
+<h4 class="sh3">Training Integration</h4>
+<pre class="code" data-lang="python"><code># Create augmenter
 augmenter = ImageAugmenter(
     rotation_range=15,
     translation_range=0.1,
@@ -486,38 +433,36 @@ for epoch in range(num_epochs):
         
         params = network.get_parameters()
         grads = network.get_gradients()
-        optimizer.step(params, grads)</p>
+        optimizer.step(params, grads)
+</code></pre>
 <h3 class="sh2">Text Augmentation</h3>
-<h3 class="sh3">Techniques</h3>
-<p class="prose">Synonym replacement:
-Original: &quot;The movie was excellent&quot;
-Augmented: &quot;The film was outstanding&quot;
-
-Random insertion:
-Original: &quot;Great product&quot;
-Augmented: &quot;Really great product&quot;
-
-Random swap:
-Original: &quot;I love this book&quot;
-Augmented: &quot;I this love book&quot;
-
-Random deletion:
-Original: &quot;The food was delicious&quot;
-Augmented: &quot;Food was delicious&quot;
-
-Back translation:
-Original: &quot;This is amazing&quot; 
-→ French: &quot;C&#x27;est incroyable&quot;
-→ English: &quot;This is incredible&quot;</p>
-<h3 class="sh3">Implementation</h3>
-<pre class="code"><code>class TextAugmenter:
-    &quot;&quot;&quot;Simple text augmentation for NLP tasks&quot;&quot;&quot;
+<h4 class="sh3">Techniques</h4>
+<p class="prose">Synonym replacement:</p>
+<p class="prose">Original: "The movie was excellent"</p>
+<p class="prose">Augmented: "The film was outstanding"</p>
+<p class="prose">Random insertion:</p>
+<p class="prose">Original: "Great product"</p>
+<p class="prose">Augmented: "Really great product"</p>
+<p class="prose">Random swap:</p>
+<p class="prose">Original: "I love this book"</p>
+<p class="prose">Augmented: "I this love book"</p>
+<p class="prose">Random deletion:</p>
+<p class="prose">Original: "The food was delicious"</p>
+<p class="prose">Augmented: "Food was delicious"</p>
+<pre class="code" data-lang="text"><code>Back translation:
+Original: "This is amazing" 
+→ French: "C'est incroyable"
+→ English: "This is incredible"
+</code></pre>
+<h4 class="sh3">Implementation</h4>
+<pre class="code" data-lang="python"><code>class TextAugmenter:
+    """Simple text augmentation for NLP tasks"""
     
     def __init__(self, aug_prob=0.1):
         self.aug_prob = aug_prob
     
     def augment(self, text):
-        &quot;&quot;&quot;
+        """
         Apply random text augmentations.
         
         Parameters:
@@ -525,7 +470,7 @@ Original: &quot;This is amazing&quot;
         
         Returns:
         - augmented_text: transformed text
-        &quot;&quot;&quot;
+        """
         words = text.split() if isinstance(text, str) else text
         
         # Random deletion (remove word with probability aug_prob)
@@ -536,130 +481,82 @@ Original: &quot;This is amazing&quot;
             i = np.random.randint(0, len(words) - 1)
             words[i], words[i+1] = words[i+1], words[i]
         
-        return &#x27; &#x27;.join(words)</code></pre>
+        return ' '.join(words)
+</code></pre>
 <h3 class="sh2">Effectiveness</h3>
-<h3 class="sh3">Empirical Impact</h3>
-<p class="prose">Typical improvements from data augmentation:
-
-Without augmentation:
-- Training samples: 10,000
-- Test accuracy: 92.5%
-
-With augmentation (5x):
-- Training samples: 10,000 (but 50,000 augmented variants seen)
-- Test accuracy: 95.8%
-
-Improvement: +3.3% accuracy (substantial!)</p>
-<h3 class="sh3">When Most Effective</h3>
-<p class="prose">Data augmentation helps most when:
-- Small datasets (&lt;10K samples)
-- High capacity models (risk of overfitting)
-- Natural invariances exist (rotation, translation for images)
-- Domain allows label-preserving transforms
-
-Less effective when:
-- Large datasets (&gt;100K samples)
-- Model already struggling to fit training data
-- No natural invariances
-- Augmentation changes semantics</p>
+<h4 class="sh3">Empirical Impact</h4>
+<p class="prose">Illustrative effect of data augmentation (example figures, not a measured run):</p>
+<p class="prose">Without augmentation:</p>
+<ul class="blist"><li>Training samples: 10,000</li><li>Test accuracy: 92.5%</li></ul>
+<p class="prose">With augmentation (5x):</p>
+<ul class="blist"><li>Training samples: 10,000 (but 50,000 augmented variants seen)</li><li>Test accuracy: 95.8%</li></ul>
+<p class="prose">Improvement: +3.3% accuracy (substantial!)</p>
+<h4 class="sh3">When Most Effective</h4>
+<p class="prose">Data augmentation helps most when:</p>
+<ul class="blist"><li>Small datasets (&lt;10K samples)</li><li>High capacity models (risk of overfitting)</li><li>Natural invariances exist (rotation, translation for images)</li><li>Domain allows label-preserving transforms</li></ul>
+<p class="prose">Less effective when:</p>
+<ul class="blist"><li>Large datasets (&gt;100K samples)</li><li>Model already struggling to fit training data</li><li>No natural invariances</li><li>Augmentation changes semantics</li></ul>
 <h2 class="sh1">Hyperparameter Tuning</h2>
 <h3 class="sh2">Hyperparameter Importance Ranking</h3>
-<h3 class="sh3">Tier 1 Critical</h3>
-<p class="prose">Learning rate: Most important hyperparameter
-- Wrong LR: Training fails completely
-- Right LR: Everything works
-- Tune first, tune carefully
-- Typical range: [1e-5, 1e-1]</p>
-<h3 class="sh3">Tier 2 Important</h3>
-<p class="prose">Model architecture:
-- Number of layers
-- Number of neurons per layer
-- Affects capacity fundamentally
-
-Batch size:
-- Affects training dynamics
-- Memory constraints
-- Typical: 16, 32, 64, 128</p>
-<h3 class="sh3">Tier 3 Regularization</h3>
-<p class="prose">L2 regularization strength (λ):
-- Range: [1e-4, 0.1]
-
-Dropout probability (p):
-- Range: [0.5, 0.8]
-
-Early stopping patience:
-- Range: [5, 20]</p>
-<h3 class="sh3">Tier 4 Optimizer</h3>
-<p class="prose">Adam beta1, beta2:
-- Defaults (0.9, 0.999) work 95% of time
-
-Learning rate schedule:
-- Can help but not critical initially</p>
+<h4 class="sh3">Tier 1 Critical</h4>
+<p class="prose">Learning rate: Most important hyperparameter</p>
+<ul class="blist"><li>Wrong LR: Training fails completely</li><li>Right LR: Everything works</li><li>Tune first, tune carefully</li><li>Typical range: [1e-5, 1e-1]</li></ul>
+<h4 class="sh3">Tier 2 Important</h4>
+<p class="prose">Model architecture:</p>
+<ul class="blist"><li>Number of layers</li><li>Number of neurons per layer</li><li>Affects capacity fundamentally</li></ul>
+<p class="prose">Batch size:</p>
+<ul class="blist"><li>Affects training dynamics</li><li>Memory constraints</li><li>Typical: 16, 32, 64, 128</li></ul>
+<h4 class="sh3">Tier 3 Regularization</h4>
+<p class="prose">L2 regularization strength (λ):</p>
+<ul class="blist"><li>Range: [1e-4, 0.1]</li></ul>
+<p class="prose">Dropout probability (p):</p>
+<ul class="blist"><li>Range: [0.5, 0.8]</li></ul>
+<p class="prose">Early stopping patience:</p>
+<ul class="blist"><li>Range: [5, 20]</li></ul>
+<h4 class="sh3">Tier 4 Optimizer</h4>
+<p class="prose">Adam beta1, beta2:</p>
+<ul class="blist"><li>Defaults (0.9, 0.999) work 95% of time</li></ul>
+<p class="prose">Learning rate schedule:</p>
+<ul class="blist"><li>Can help but not critical initially</li></ul>
 <h3 class="sh2">Search Strategies</h3>
-<h3 class="sh3">Grid Search</h3>
-<p class="prose">Exhaustive search over hyperparameter grid.
-
-Example:
-learning_rate = [0.001, 0.01, 0.1]
-l2_lambda = [0.001, 0.01, 0.1]
-dropout_p = [0.5, 0.7]
-
-Total combinations: 3 × 3 × 2 = 18 experiments
-
-Pros:
-- Thorough
-- Reproducible
-- Easy to understand
-
-Cons:
-- Expensive (many experiments)
-- Exponential growth with dimensions
-- Wastes time on unimportant hyperparameters</p>
-<h3 class="sh3">Random Search</h3>
-<p class="prose">Sample hyperparameters randomly from distributions.
-
-Example:
-learning_rate ~ LogUniform(1e-5, 1e-1)
-l2_lambda ~ LogUniform(1e-4, 0.1)
-dropout_p ~ Uniform(0.5, 0.8)
-
-Run N=20 random samples
-
-Pros:
-- More efficient than grid search
-- Explores wider range
-- Better for high dimensions
-
-Cons:
-- Non-exhaustive
-- May miss optimal regions</p>
-<h3 class="sh3">Bayesian Optimization</h3>
-<p class="prose">Use past experiments to guide next hyperparameter choices.
-
-Algorithm:
-1. Run few random experiments
-2. Fit surrogate model (e.g., Gaussian process)
-3. Use acquisition function to pick next hyperparameters
-4. Repeat
-
-Pros:
-- Most sample-efficient
-- Converges faster
-
-Cons:
-- Complex to implement
-- Requires library (e.g., Optuna, Hyperopt)</p>
-<h3 class="sh3">Practical Recommendation</h3>
-<p class="prose">Start with: Manual tuning + grid search
-- Tune learning rate manually first
-- Then small grid search for regularization
-
-If many hyperparameters: Random search
-
-If budget allows: Bayesian optimization</p>
+<h4 class="sh3">Grid Search</h4>
+<p class="prose">Exhaustive search over hyperparameter grid.</p>
+<p class="prose">Example:</p>
+<p class="prose">learning_rate = [0.001, 0.01, 0.1]</p>
+<p class="prose">l2_lambda = [0.001, 0.01, 0.1]</p>
+<p class="prose">dropout_p = [0.5, 0.7]</p>
+<p class="prose">Total combinations: 3 × 3 × 2 = 18 experiments</p>
+<p class="prose">Pros:</p>
+<ul class="blist"><li>Thorough</li><li>Reproducible</li><li>Easy to understand</li></ul>
+<p class="prose">Cons:</p>
+<ul class="blist"><li>Expensive (many experiments)</li><li>Exponential growth with dimensions</li><li>Wastes time on unimportant hyperparameters</li></ul>
+<h4 class="sh3">Random Search</h4>
+<p class="prose">Sample hyperparameters randomly from distributions.</p>
+<p class="prose">Example:</p>
+<p class="prose">learning_rate ~ LogUniform(1e-5, 1e-1)</p>
+<p class="prose">l2_lambda ~ LogUniform(1e-4, 0.1)</p>
+<p class="prose">dropout_p ~ Uniform(0.5, 0.8)</p>
+<p class="prose">Run N=20 random samples</p>
+<p class="prose">Pros:</p>
+<ul class="blist"><li>More efficient than grid search</li><li>Explores wider range</li><li>Better for high dimensions</li></ul>
+<p class="prose">Cons:</p>
+<ul class="blist"><li>Non-exhaustive</li><li>May miss optimal regions</li></ul>
+<h4 class="sh3">Bayesian Optimization</h4>
+<p class="prose">Use past experiments to guide next hyperparameter choices.</p>
+<p class="prose">Algorithm:</p>
+<ol class="blist"><li>Run few random experiments</li><li>Fit surrogate model (e.g., Gaussian process)</li><li>Use acquisition function to pick next hyperparameters</li><li>Repeat</li></ol>
+<p class="prose">Pros:</p>
+<ul class="blist"><li>Most sample-efficient</li><li>Converges faster</li></ul>
+<p class="prose">Cons:</p>
+<ul class="blist"><li>Complex to implement</li><li>Requires library (e.g., Optuna, Hyperopt)</li></ul>
+<h4 class="sh3">Practical Recommendation</h4>
+<p class="prose">Start with: Manual tuning + grid search</p>
+<ul class="blist"><li>Tune learning rate manually first</li><li>Then small grid search for regularization</li></ul>
+<p class="prose">If many hyperparameters: Random search</p>
+<p class="prose">If budget allows: Bayesian optimization</p>
 <h3 class="sh2">Implementation</h3>
-<pre class="code"><code>def grid_search(network_fn, train_loader, val_loader, param_grid):
-    &quot;&quot;&quot;
+<pre class="code" data-lang="python"><code>def grid_search(network_fn, train_loader, val_loader, param_grid):
+    """
     Perform grid search over hyperparameters.
     
     Parameters:
@@ -670,7 +567,7 @@ If budget allows: Bayesian optimization</p>
     Returns:
     - best_params: dict of best hyperparameters
     - results: list of (params, val_loss) for all experiments
-    &quot;&quot;&quot;
+    """
     import itertools
     
     # Generate all combinations
@@ -685,23 +582,23 @@ If budget allows: Bayesian optimization</p>
     for i, values in enumerate(combinations):
         params = dict(zip(param_names, values))
         
-        print(f&quot;\n{&#x27;=&#x27;*60}&quot;)
-        print(f&quot;Experiment {i+1}/{len(combinations)}&quot;)
-        print(f&quot;Parameters: {params}&quot;)
-        print(f&quot;{&#x27;=&#x27;*60}&quot;)
+        print(f"\n{'='*60}")
+        print(f"Experiment {i+1}/{len(combinations)}")
+        print(f"Parameters: {params}")
+        print(f"{'='*60}")
         
         # Create network with these parameters
         network = network_fn(params)
         
         # Train
-        optimizer = Adam(learning_rate=params[&#x27;learning_rate&#x27;])
+        optimizer = Adam(learning_rate=params['learning_rate'])
         for epoch in range(50):  # Fixed number of epochs
             train_one_epoch(network, train_loader, optimizer)
         
         # Evaluate
         val_loss, val_acc = evaluate(network, val_loader)
         
-        print(f&quot;Val Loss: {val_loss:.4f}, Val Acc: {val_acc:.3f}&quot;)
+        print(f"Val Loss: {val_loss:.4f}, Val Acc: {val_acc:.3f}")
         
         results.append((params, val_loss, val_acc))
         
@@ -709,75 +606,56 @@ If budget allows: Bayesian optimization</p>
         if val_loss &lt; best_val_loss:
             best_val_loss = val_loss
             best_params = params
-            print(&quot;⭐ New best!&quot;)
+            print("⭐ New best!")
     
-    print(f&quot;\n{&#x27;=&#x27;*60}&quot;)
-    print(&quot;GRID SEARCH COMPLETE&quot;)
-    print(f&quot;{&#x27;=&#x27;*60}&quot;)
-    print(f&quot;Best parameters: {best_params}&quot;)
-    print(f&quot;Best val loss: {best_val_loss:.4f}&quot;)
+    print(f"\n{'='*60}")
+    print("GRID SEARCH COMPLETE")
+    print(f"{'='*60}")
+    print(f"Best parameters: {best_params}")
+    print(f"Best val loss: {best_val_loss:.4f}")
     
     return best_params, results
 
 # Usage
 param_grid = {
-    &#x27;learning_rate&#x27;: [0.001, 0.01, 0.1],
-    &#x27;l2_lambda&#x27;: [0.001, 0.01],
-    &#x27;dropout_p&#x27;: [0.5, 0.7]
+    'learning_rate': [0.001, 0.01, 0.1],
+    'l2_lambda': [0.001, 0.01],
+    'dropout_p': [0.5, 0.7]
 }
 
 best_params, results = grid_search(
     network_fn=lambda p: NeuralNetwork(
         layer_dims=[784, 512, 256, 10],
-        l2_lambda=p[&#x27;l2_lambda&#x27;],
-        dropout_p=p[&#x27;dropout_p&#x27;]
+        l2_lambda=p['l2_lambda'],
+        dropout_p=p['dropout_p']
     ),
     train_loader=train_loader,
     val_loader=val_loader,
     param_grid=param_grid
-)</code></pre>
+)
+</code></pre>
 <h3 class="sh2">Validation Protocol</h3>
-<h3 class="sh3">Critical Principle</h3>
-<p class="prose">NEVER tune hyperparameters on test set!
-
-Correct split:
-- Training set (60%): Train model
-- Validation set (20%): Tune hyperparameters
-- Test set (20%): Final evaluation (touch ONCE)</p>
-<h3 class="sh3">K Fold Cross Validation</h3>
-<p class="prose">For small datasets, use k-fold CV:
-
-1. Split training data into k folds
-2. For each fold:
-   - Train on k-1 folds
-   - Validate on 1 fold
-3. Average validation performance
-4. Use averaged performance for hyperparameter selection
-
-Typical: k=5 or k=10</p>
-<h3 class="sh3">Test Set Discipline</h3>
-<p class="prose">Test set rules:
-- Load test data ONCE at start
-- DON&#x27;T LOOK until hyperparameters finalized
-- Evaluate on test set ONCE at end
-- Report test performance WITHOUT further tuning
-
-Violating this = overfitting to test set</p>
+<h4 class="sh3">Critical Principle</h4>
+<p class="prose">NEVER tune hyperparameters on test set!</p>
+<p class="prose">Correct split:</p>
+<ul class="blist"><li>Training set (60%): Train model</li><li>Validation set (20%): Tune hyperparameters</li><li>Test set (20%): Final evaluation (touch ONCE)</li></ul>
+<h4 class="sh3">K Fold Cross Validation</h4>
+<p class="prose">For small datasets, use k-fold CV:</p>
+<ol class="blist"><li>Split training data into k folds</li><li>For each fold:<ul class="blist"><li>Train on k-1 folds</li><li>Validate on 1 fold</li></ul></li><li>Average validation performance</li><li>Use averaged performance for hyperparameter selection</li></ol>
+<p class="prose">Typical: k=5 or k=10</p>
+<h4 class="sh3">Test Set Discipline</h4>
+<p class="prose">Test set rules:</p>
+<ul class="blist"><li>Load test data ONCE at start</li><li>DON'T LOOK until hyperparameters finalized</li><li>Evaluate on test set ONCE at end</li><li>Report test performance WITHOUT further tuning</li></ul>
+<p class="prose">Violating this = overfitting to test set</p>
 <h2 class="sh1">Combining Techniques</h2>
 <h3 class="sh2">Standard Recipe</h3>
-<p class="prose">L2 regularization + Dropout + Early stopping
-
-Why this works:
-- L2: Prevents large weights
-- Dropout: Prevents co-adaptation
-- Early stopping: Prevents overtraining
-
-Each addresses different aspect of overfitting.
-Complementary, not redundant.
-
-Works for 80% of problems.</p>
+<p class="prose">L2 regularization + Dropout + Early stopping</p>
+<p class="prose">Why this works:</p>
+<ul class="blist"><li>L2: Prevents large weights</li><li>Dropout: Prevents co-adaptation</li><li>Early stopping: Prevents overtraining</li></ul>
+<p class="prose">Each addresses different aspect of overfitting. Complementary, not redundant.</p>
+<p class="prose">Works for 80% of problems.</p>
 <h3 class="sh2">Implementation</h3>
-<pre class="code"><code># Complete training setup with all regularization
+<pre class="code" data-lang="python"><code># Complete training setup with all regularization
 
 # 1. Network with dropout
 network = NeuralNetworkWithDropout(
@@ -798,7 +676,7 @@ early_stopping = EarlyStopping(patience=10, min_delta=0.001)
 augmenter = ImageAugmenter(rotation_range=15, translation_range=0.1)
 
 # Training loop
-history = {&#x27;train_loss&#x27;: [], &#x27;val_loss&#x27;: [], &#x27;val_acc&#x27;: []}
+history = {'train_loss': [], 'val_loss': [], 'val_acc': []}
 
 for epoch in range(max_epochs):
     network.train()  # Enable dropout
@@ -835,12 +713,12 @@ for epoch in range(max_epochs):
     val_loss, val_acc = evaluate(network, val_loader)
     
     # Record history
-    history[&#x27;train_loss&#x27;].append(np.mean(epoch_losses))
-    history[&#x27;val_loss&#x27;].append(val_loss)
-    history[&#x27;val_acc&#x27;].append(val_acc)
+    history['train_loss'].append(np.mean(epoch_losses))
+    history['val_loss'].append(val_loss)
+    history['val_acc'].append(val_acc)
     
-    print(f&quot;Epoch {epoch+1:3d}: train_loss={np.mean(epoch_losses):.4f}, &quot;
-          f&quot;val_loss={val_loss:.4f}, val_acc={val_acc:.3f}&quot;)
+    print(f"Epoch {epoch+1:3d}: train_loss={np.mean(epoch_losses):.4f}, "
+          f"val_loss={val_loss:.4f}, val_acc={val_acc:.3f}")
     
     # Early stopping check
     if early_stopping(val_loss, network, epoch+1):
@@ -848,66 +726,44 @@ for epoch in range(max_epochs):
 
 # Final test evaluation (ONCE)
 test_loss, test_acc = evaluate(network, test_loader)
-print(f&quot;\nFinal Test Accuracy: {test_acc:.3f}&quot;)</code></pre>
-<h3 class="sh2">When To Simplify</h3>
-<p class="prose">Sometimes, simpler is better:
-
-Use ONLY early stopping if:
-- Large dataset (&gt;100K samples)
-- Model not overfitting
-- Want fast iterations
-
-Use L2 + early stopping (skip dropout) if:
-- Batch norm already in network
-- Model relatively small
-- Training time critical
-
-Use ALL techniques if:
-- Small dataset (&lt;10K samples)
-- Large model
-- Severe overfitting
-- Production model (need best accuracy)</p>
+print(f"\nFinal Test Accuracy: {test_acc:.3f}")
+</code></pre>
+<h3 class="sh2">When to Simplify</h3>
+<p class="prose">Sometimes, simpler is better:</p>
+<p class="prose">Use ONLY early stopping if:</p>
+<ul class="blist"><li>Large dataset (&gt;100K samples)</li><li>Model not overfitting</li><li>Want fast iterations</li></ul>
+<p class="prose">Use L2 + early stopping (skip dropout) if:</p>
+<ul class="blist"><li>Batch norm already in network</li><li>Model relatively small</li><li>Training time critical</li></ul>
+<p class="prose">Use ALL techniques if:</p>
+<ul class="blist"><li>Small dataset (&lt;10K samples)</li><li>Large model</li><li>Severe overfitting</li><li>Production model (need best accuracy)</li></ul>
 <h2 class="sh1">Security Implications</h2>
 <h3 class="sh2">Early Stopping Preserves Backdoors</h3>
-<h3 class="sh3">Observation</h3>
-<p class="prose">Backdoors learned early in training (high loss gradient).
-Early stopping halts before backdoor overwritten.
-
-Attack strategy:
-- Poison training data
-- Backdoor learned in first 10 epochs
-- Defender uses early stopping (stops at epoch 20)
-- Backdoor preserved</p>
-<h3 class="sh3">Defense Consideration</h3>
-<p class="prose">For security-critical applications:
-- Consider training past early stopping point
-- Use longer patience (patience=50)
-- Monitor for backdoors explicitly</p>
-<h3 class="sh2">Data Augmentation Dilutes Poisoning</h3>
-<h3 class="sh3">Effectiveness</h3>
-<p class="prose">Without augmentation:
-- 100 poisoned samples in 10K training data
-- Poisoning rate: 1%
-
-With 10x augmentation:
-- 100 poisoned samples
-- 100K augmented clean samples
-- Effective poisoning rate: 0.1%
-
-Backdoor success reduced 10x!</p>
-<h3 class="sh3">Attack Countermeasure</h3>
-<p class="prose">Attacker must poison more samples to compensate:
-- Without aug: 100 samples sufficient
-- With 10x aug: 1000 samples needed
-
-Makes attack 10x more expensive</p>
-<h2 class="sh1">Key Takeaways</h2>
-<h3 class="sh2">Critical Concepts</h3>
-<ul class="blist"><li>Learning curves diagnose problems: large train-val gap (&gt;0.15) = overfitting, both high = underfitting</li><li>Early stopping simplest regularization: stop when val loss stops improving, no hyperparameters except patience</li><li>Data augmentation = artificial data expansion: 10x augmentation often = 3-5% accuracy improvement</li><li>Learning rate most important hyperparameter: tune first, everything else depends on it</li><li>Combine techniques strategically: L2 + dropout + early stopping works 80% of time</li><li>NEVER tune on test set: use validation for tuning, test for final evaluation ONCE</li></ul>
-<h3 class="sh2">Actionable Steps</h3>
-<ul class="blist"><li>Always plot learning curves: visualize train/val loss, diagnose before adding techniques</li><li>Start with early stopping patience=10: simplest technique, always helps, no downside</li><li>Add data augmentation for small datasets (&lt;10K): 5-10x augmentation typical for images</li><li>Tune learning rate first: try [0.001, 0.01, 0.1], pick best, then tune other hyperparameters</li><li>Use standard recipe: L2(λ=0.01) + Dropout(p=0.5) + EarlyStopping(patience=10)</li><li>Grid search for final tuning: 3-5 values per hyperparameter, usually &lt;20 experiments total</li></ul>
-<h3 class="sh2">Security Principles</h3>
-<ul class="blist"><li>Early stopping can preserve backdoors: stops before backdoor overwritten, consider longer patience for security</li><li>Data augmentation dilutes poisoning: 10x augmentation = 10x reduction in poisoning effectiveness</li><li>Validation set leaks information: hyperparameter tuning optimizes for val set, mild overfitting risk</li><li>Augmentation must preserve semantics: attacker can exploit augmentations that change labels</li></ul>
-<h3 class="sh2">Debugging Checklist</h3>
+<h4 class="sh3">Observation</h4>
+<p class="prose">Backdoors learned early in training (high loss gradient). Early stopping halts before backdoor overwritten.</p>
+<p class="prose">Attack strategy:</p>
+<ul class="blist"><li>Poison training data</li><li>Backdoor learned in first 10 epochs</li><li>Defender uses early stopping (stops at epoch 20)</li><li>Backdoor preserved</li></ul>
+<h4 class="sh3">Defense Consideration</h4>
+<p class="prose">For security-critical applications:</p>
+<ul class="blist"><li>Consider training past early stopping point</li><li>Use longer patience (patience=50)</li><li>Monitor for backdoors explicitly</li></ul>
+<h3 class="sh2">Data Augmentation Does Not Dilute Poisoning</h3>
+<h4 class="sh3">Why the Rate Stays the Same</h4>
+<p class="prose">Without augmentation:</p>
+<ul class="blist"><li>100 poisoned samples in 10K training data</li><li>Poisoning rate: 1%</li></ul>
+<p class="prose">With 10x augmentation:</p>
+<ul class="blist"><li>Every sample is augmented, poisoned ones included: 1,000 poisoned views among 100K</li><li>Poisoning rate: still 1%</li></ul>
+<p class="prose">Augmentation multiplies poisoned and clean samples alike, so it does not dilute a poisoning attack by itself.</p>
+<h4 class="sh3">When Augmentation Helps</h4>
+<p class="prose">Augmentation weakens a backdoor only when it disturbs the trigger:</p>
+<ul class="blist"><li>Strong augmentations such as mixup and CutMix can weaken backdoor attacks (Borgnia et al. 2021)</li><li>A trigger that survives the augmentations (for example, one that is not cropped or blended away) is unaffected</li><li>An attacker who knows the augmentation pipeline can design a trigger that survives it</li></ul>
+<p class="prose">Treat augmentation as a possible side benefit, not as a poisoning defense; use the data validation and backdoor detection covered in Chapter 8.</p>
+<h2 class="sh1">Section summary</h2>
+<h3 class="sh2">Key takeaways</h3>
+<div class="group">Critical concepts</div>
+<ul class="blist"><li>Learning curves diagnose problems: large train-val gap (&gt;0.15) = overfitting, both high = underfitting</li><li>Early stopping simplest regularization: stop when val loss stops improving, no hyperparameters except patience</li><li>Data augmentation = artificial data expansion: often improves accuracy on small datasets; measure the gain on your validation split</li><li>Learning rate most important hyperparameter: tune first, everything else depends on it</li><li>Combine techniques strategically: L2 + dropout + early stopping works 80% of time</li><li>NEVER tune on test set: use validation for tuning, test for final evaluation ONCE</li></ul>
+<div class="group">Actionable steps</div>
+<ul class="blist"><li>Always plot learning curves: visualize train/val loss, diagnose before adding techniques</li><li>Start with early stopping patience=10: simplest technique, always helps, no downside</li><li>Add data augmentation for small datasets (&lt;10K): start with a few augmented variants per image and measure</li><li>Tune learning rate first: try [0.001, 0.01, 0.1], pick best, then tune other hyperparameters</li><li>Use standard recipe: L2(λ=0.01) + Dropout(p=0.5) + EarlyStopping(patience=10)</li><li>Grid search for final tuning: 3-5 values per hyperparameter, usually &lt;20 experiments total</li></ul>
+<div class="group">Security principles</div>
+<ul class="blist"><li>Early stopping can preserve backdoors: stops before backdoor overwritten, consider longer patience for security</li><li>Data augmentation does not dilute poisoning: the poisoning rate stays the same; only augmentations that disturb the trigger (mixup, CutMix) can weaken a backdoor</li><li>Validation set leaks information: hyperparameter tuning optimizes for val set, mild overfitting risk</li><li>Augmentation must preserve semantics: attacker can exploit augmentations that change labels</li></ul>
+<div class="group">Debugging checklist</div>
 <ul class="blist"><li>Overfitting (gap &gt;0.15): add dropout, increase L2, get more data, use augmentation</li><li>Underfitting (both losses high): increase capacity, decrease regularization, train longer</li><li>Training unstable: reduce learning rate, add gradient clipping, check for NaN</li><li>Early stopping too aggressive: increase patience from 10 to 20-50</li><li>Augmentation hurting accuracy: verify transforms preserve labels, reduce augmentation strength</li></ul>
 </article>

@@ -1,192 +1,119 @@
 <article>
 <header class="sec-header">
-<div class="badge">Chapter 4 · Section 16 · ~6 pages</div>
+<div class="badge">Chapter 4 · Section 16</div>
 <h1>API Architecture and Security: The External Boundary</h1>
 <div class="tags"><span class="tag">api-security</span><span class="tag">rate-limiting</span><span class="tag">authentication</span><span class="tag">model-extraction</span><span class="tag">token-abuse</span><span class="tag">streaming</span><span class="tag">inference-budget</span><span class="tag">multi-tenancy</span><span class="tag">security-implications</span></div>
 </header>
-<h2 class="sh1">Section Overview</h2>
-<h3 class="sh2">Purpose</h3>
-<p class="prose">The system prompt (Section 15) controls what a model does. The API layer controls
-who can make it do anything at all. Together they form the two-layer security
-boundary of every production LLM deployment: the inner boundary (model behavior)
-and the outer boundary (API access control). Compromising either layer is
-sufficient for an attacker to cause harm; defending both is necessary for
-a secure deployment.
-
-For security engineers the API layer is simultaneously more familiar (it follows
-the same patterns as any web API — authentication, rate limiting, input validation,
-output filtering) and less familiar (it has LLM-specific attack surfaces that
-have no analogs in traditional APIs, particularly around inference cost amplification,
-model extraction via output sampling, and multi-tenant KV cache isolation).
-
-This section covers the full API security surface for LLM deployments: the request
-lifecycle from authentication through inference to response delivery, the
-LLM-specific attack patterns that exploit the API layer, the defensive controls
-that must be implemented at this layer (not inside the model), and the monitoring
-architecture that connects API-layer events to the detection systems in Part 3.</p>
-<h3 class="sh2">Position In Chapter</h3>
-<p class="prose">Section 16 of 17. Final section of the deployment arc (11-16). This section
-completes the defensive architecture started in Section 15. Section 17 is the
-chapter capstone project that integrates all prior sections. This section is
-the last new technical content before the capstone — it must be complete and
-actionable.</p>
-<h3 class="sh2">Prerequisites</h3>
-<ul class="blist"><li>Section 04_08: KV cache — memory exhaustion DoS and timing side channels</li><li>Section 04_10: Speculative decoding — throughput degradation attacks</li><li>Section 04_11: Context windows — context length as API parameter and attack vector</li><li>Section 04_15: System prompts — inner security layer that the API wraps</li><li>General web API security: REST, authentication, rate limiting (assumed background)</li></ul>
-<h3 class="sh2">What You Will Build</h3>
-<h3 class="sh3">Primary</h3>
+<h2 class="sh1">Purpose</h2>
+<aside class="callout note"><div class="box-label">About the Figures</div><p class="prose">Figures in this section that are neither printed by its own code nor attributed to a named source are illustrative values chosen to show the method, not measurements.</p></aside>
+<p class="prose">The system prompt (Section 15) controls what a model does. The API layer controls who can make it do anything at all. Together they form the two-layer security boundary of every production LLM deployment: the inner boundary (model behavior) and the outer boundary (API access control). Compromising either layer is sufficient for an attacker to cause harm; defending both is necessary for a secure deployment.</p>
+<p class="prose">For security engineers the API layer is simultaneously more familiar (it follows the same patterns as any web API — authentication, rate limiting, input validation, output filtering) and less familiar (it has LLM-specific attack surfaces that have no analogs in traditional APIs, particularly around inference cost amplification, model extraction via output sampling, and multi-tenant KV cache isolation).</p>
+<p class="prose">This section covers the full API security surface for LLM deployments: the request lifecycle from authentication through inference to response delivery, the LLM-specific attack patterns that exploit the API layer, the defensive controls that must be implemented at this layer (not inside the model), and the monitoring architecture that connects API-layer events to the detection systems in Part 3.</p>
+<h2 class="sh1">Position in Chapter</h2>
+<p class="prose">Section 16 of 17. Final section of the deployment arc (11-16). This section completes the defensive architecture started in Section 15. Section 17 is the chapter capstone project that integrates all prior sections. This section is the last new technical content before the capstone — it must be complete and actionable.</p>
+<h2 class="sh1">What You Will Build</h2>
+<h3 class="sh2">Primary</h3>
 <p class="prose">LLM API security wrapper: rate limiting, auth, input validation, output filtering</p>
-<h3 class="sh3">Secondary</h3>
-<ul class="blist"><li>Token budget enforcer: prevent inference cost amplification attacks</li><li>Model extraction detector: identify systematic output-harvesting behavior</li><li>Multi-tenant isolation tester: verify KV cache and session boundaries</li><li>API security audit checklist: production-ready evaluation framework</li></ul>
-<h3 class="sh3">Notebooks</h3>
-<ul class="blist"><li>03-llm-internals/api_security_wrapper.ipynb</li><li>03-llm-internals/model_extraction_detection.ipynb</li></ul>
-<h2 class="sh1">Content</h2>
-<h3 class="sh2">Subsection 1</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">The Request Lifecycle: From API Call to Token Stream</p>
-<h3 class="sh3">Pages</h3>
-<p class="prose">1</p>
-<h3 class="sh3">Standard Request Lifecycle</h3>
-<p class="prose">A production LLM API request passes through multiple stages before the
-first token reaches the client. Each stage is a potential security control
-point and a potential attack surface:
+<h3 class="sh2">Secondary</h3>
+<ul class="blist"><li>Token budget enforcer: prevent inference cost amplification attacks</li><li>Model extraction detector: identify systematic output-harvesting behavior</li><li>Multi-tenant isolation tester: verify KV cache and session boundaries</li><li>API security audit checklist: a structured evaluation framework</li></ul>
+<h2 class="sh1">Prerequisites</h2>
+<ul class="blist"><li>Section 04_08: KV cache — memory exhaustion DoS and timing side channels</li><li>Section 04_10: Speculative decoding — throughput degradation attacks</li><li>Section 04_11: Context windows — context length as API parameter and attack vector</li><li>Section 04_15: System prompts — inner security layer that the API wraps</li><li>General web API security: REST, authentication, rate limiting (assumed background)</li></ul>
+<h2 class="sh1">The Request Lifecycle: From API Call to Token Stream</h2>
+<h3 class="sh2">Standard Request Lifecycle</h3>
+<p class="prose">A production LLM API request passes through multiple stages before the first token reaches the client. Each stage is a potential security control point and a potential attack surface:</p>
+<pre class="code" data-lang="text"><code>Stage 1 — Network ingress:
+  TLS termination, DDoS mitigation, load balancing
+  Standard web infrastructure — same patterns as any API
 
-  Stage 1 — Network ingress:
-    TLS termination, DDoS mitigation, load balancing
-    Standard web infrastructure — same patterns as any API
+Stage 2 — Authentication and authorization:
+  Verify API key / OAuth token / JWT
+  Check caller identity, rate limit bucket, permission tier
+  LLM-specific: per-model permissions, per-feature permissions
 
-  Stage 2 — Authentication and authorization:
-    Verify API key / OAuth token / JWT
-    Check caller identity, rate limit bucket, permission tier
-    LLM-specific: per-model permissions, per-feature permissions
+Stage 3 — Request validation:
+  Schema validation (required fields, type checking)
+  Input length validation (max tokens, max messages)
+  Content policy screening (adversarial prompt classifier from Section 14)
+  LLM-specific: context window budget enforcement
 
-  Stage 3 — Request validation:
-    Schema validation (required fields, type checking)
-    Input length validation (max tokens, max messages)
-    Content policy screening (adversarial prompt classifier from Section 14)
-    LLM-specific: context window budget enforcement
+Stage 4 — Context assembly:
+  Merge system prompt + conversation history + current message
+  Inject dynamic system prompt fields (sanitized — Section 15)
+  Apply prefix caching lookup (KV cache prefix matching)
+  LLM-specific: the assembled context is the actual model input
 
-  Stage 4 — Context assembly:
-    Merge system prompt + conversation history + current message
-    Inject dynamic system prompt fields (sanitized — Section 15)
-    Apply prefix caching lookup (KV cache prefix matching)
-    LLM-specific: the assembled context is the actual model input
+Stage 5 — Inference:
+  Route to available GPU instance
+  Execute prefill (process full context — Flash Attention)
+  Execute decode (generate tokens — KV cache)
+  LLM-specific: resource consumption scales with context length
 
-  Stage 5 — Inference:
-    Route to available GPU instance
-    Execute prefill (process full context — Flash Attention)
-    Execute decode (generate tokens — KV cache)
-    LLM-specific: resource consumption scales with context length
+Stage 6 — Output processing:
+  Content policy screening on generated output
+  Structured output validation (if applicable)
+  PII/secret detection (prevent context exfiltration)
+  Format enforcement (ensure response matches expected schema)
 
-  Stage 6 — Output processing:
-    Content policy screening on generated output
-    Structured output validation (if applicable)
-    PII/secret detection (prevent context exfiltration)
-    Format enforcement (ensure response matches expected schema)
-
-  Stage 7 — Response delivery:
-    Streaming (token-by-token) or batch (complete response)
-    Logging (full request/response for audit trail)
-    Metrics collection (latency, token counts, cost)</p>
-<h3 class="sh3">Api Parameters As Security Controls</h3>
-<p class="prose">Most LLM APIs expose parameters that directly affect security-relevant behavior:
-
-max_tokens:
-  Purpose: limit output length
-  Security role: cap inference compute and output cost per request
-  Attack if absent: prompt the model to &quot;list all X&quot; or generate very long output —
-    runs up inference cost and may increase extraction throughput
-
-temperature:
-  Purpose: control output randomness (0 = greedy, &gt;1 = random)
-  Security role: high temperature increases output diversity — makes
-    model extraction sampling less efficient; low temperature is more
-    extractable with fewer queries
-  Attack: some extraction attacks benefit from specific temperature settings
-
-top_p / top_k:
+Stage 7 — Response delivery:
+  Streaming (token-by-token) or batch (complete response)
+  Logging (full request/response for audit trail)
+  Metrics collection (latency, token counts, cost)
+</code></pre>
+<h3 class="sh2">Api Parameters As Security Controls</h3>
+<p class="prose">Most LLM APIs expose parameters that directly affect security-relevant behavior:</p>
+<p class="subject">Max Tokens</p><dl class="fields"><div><dt>Purpose</dt><dd>limit output length</dd></div><div><dt>Security Role</dt><dd>cap inference compute and output cost per request</dd></div><div><dt>Attack If Absent</dt><dd>prompt the model to "list all X" or generate very long output — runs up inference cost and may increase extraction throughput</dd></div></dl>
+<p class="subject">Temperature</p><dl class="fields"><div><dt>Purpose</dt><dd>control output randomness (0 = greedy, &gt;1 = random)</dd></div><div><dt>Security Role</dt><dd>high temperature increases output diversity — makes model extraction sampling less efficient; low temperature is more extractable with fewer queries</dd></div><div><dt>Attack</dt><dd>some extraction attacks benefit from specific temperature settings</dd></div></dl>
+<pre class="code" data-lang="text"><code>top_p / top_k:
   Purpose: control sampling diversity
   Security role: same as temperature — affects extraction efficiency
   Best practice: production APIs should enforce minimum entropy settings
     to resist extraction
-
-stop_sequences:
-  Purpose: halt generation when specific tokens appear
-  Security role: can be used to prevent the model from completing harmful
-    patterns — stop generation before the harmful conclusion
-  Limitation: attacker controls input, not stop sequences in most APIs
-
-stream:
-  Purpose: return tokens as generated vs wait for full response
-  Security role: streaming reveals partial outputs that may be harmful
-    even if the complete response would be filtered. Output filtering
-    must operate on the complete response, requiring non-streaming or
-    buffered streaming.</p>
-<h3 class="sh3">Cost Model And Security Implications</h3>
-<p class="prose">LLM APIs charge by tokens processed:
-  Input tokens:  ~$1-15 per million (varies by model and provider)
-  Output tokens: ~$3-60 per million (output is 3-4× more expensive than input)
-
-Security consequence: inference cost is the most direct DoS vector
-for commercially-hosted LLMs. An attacker who crafts inputs that maximize
-token consumption can drive up costs without triggering conventional
-security alerts.
-
-Cost amplification vectors:
+</code></pre>
+<p class="subject">Stop Sequences</p><dl class="fields"><div><dt>Purpose</dt><dd>halt generation when specific tokens appear</dd></div><div><dt>Security Role</dt><dd>can be used to prevent the model from completing harmful patterns — stop generation before the harmful conclusion</dd></div><div><dt>Limitation</dt><dd>attacker controls input, not stop sequences in most APIs</dd></div></dl>
+<p class="subject">Stream</p><dl class="fields"><div><dt>Purpose</dt><dd>return tokens as generated vs wait for full response</dd></div><div><dt>Security Role</dt><dd>streaming reveals partial outputs that may be harmful even if the complete response would be filtered. Output filtering must operate on the complete response, requiring non-streaming or buffered streaming.</dd></div></dl>
+<h3 class="sh2">Cost Model and Security Implications</h3>
+<pre class="code" data-lang="text"><code>LLM APIs charge by tokens processed:
+  Input tokens:  priced per million tokens (rates vary by model and provider and change over time)
+  Output tokens: priced per million tokens, typically at a higher rate than input tokens
+</code></pre>
+<p class="prose">Security consequence: inference cost is the most direct DoS vector for commercially-hosted LLMs. An attacker who crafts inputs that maximize token consumption can drive up costs without triggering conventional security alerts.</p>
+<pre class="code" data-lang="text"><code>Cost amplification vectors:
   Long input × forced long output: combine max-length input with
     instructions that force verbose output
-  Recursive elaboration: &quot;Explain this in more detail&quot; chains
-  List generation: &quot;List all X&quot; where X is large
+  Recursive elaboration: "Explain this in more detail" chains
+  List generation: "List all X" where X is large
   KV cache bypass: unique prefix per request prevents cache reuse,
-    forcing full prefill computation every time</p>
-<h3 class="sh2">Subsection 2</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Authentication and Authorization: LLM-Specific Patterns</p>
-<h3 class="sh3">Pages</h3>
-<p class="prose">1</p>
-<h3 class="sh3">Api Key Management</h3>
-<p class="prose">Most LLM APIs use API keys as the primary authentication mechanism.
-API key security is standard web practice with LLM-specific considerations:
+    forcing full prefill computation every time
+</code></pre>
+<h2 class="sh1">Authentication and Authorization: LLM-Specific Patterns</h2>
+<h3 class="sh2">Api Key Management</h3>
+<p class="prose">Most LLM APIs use API keys as the primary authentication mechanism. API key security is standard web practice with LLM-specific considerations:</p>
+<p class="prose">Standard requirements:</p>
+<ul class="blist"><li>Keys should be treated as secrets: never committed to version control, never logged in plaintext, stored in secret management systems</li><li>Keys should have minimum required permissions (least privilege)</li><li>Keys should expire and be rotatable</li><li>Multiple keys for different environments (dev, staging, prod)</li></ul>
+<p class="prose">LLM-specific key management:</p>
+<ul class="blist"><li>Per-application keys: different applications should use different keys so that a key compromise affects only one application</li><li>Key scoping by model: restrict a key to specific models to prevent unintended use of expensive or less-constrained models</li><li>Key scoping by feature: restrict keys to specific API features (e.g., a key for inference only, not fine-tuning)</li><li>Usage alerts: set spend thresholds and alert immediately on unexpected usage spikes (potential key theft)</li></ul>
+<h3 class="sh2">The Api Key in the System Prompt Antipattern</h3>
+<p class="prose">Critical security antipattern:</p>
+<pre class="code" data-lang="text"><code>BAD:
+  system_prompt = f"""
+  You are an assistant for Acme Corp.
+  To access our database, use API key: {DB_API_KEY}
+  """
 
-Standard requirements:
-  - Keys should be treated as secrets: never committed to version control,
-    never logged in plaintext, stored in secret management systems
-  - Keys should have minimum required permissions (least privilege)
-  - Keys should expire and be rotatable
-  - Multiple keys for different environments (dev, staging, prod)
+WHY BAD:
+  1. The API key is now in the model's context window
+  2. The model may be induced to reveal it (Section 15 extraction attacks)
+  3. The key appears in API logs (request logging captures full context)
+  4. The key is exposed to any operator with access to those logs
 
-LLM-specific key management:
-  - Per-application keys: different applications should use different keys
-    so that a key compromise affects only one application
-  - Key scoping by model: restrict a key to specific models to prevent
-    unintended use of expensive or less-constrained models
-  - Key scoping by feature: restrict keys to specific API features
-    (e.g., a key for inference only, not fine-tuning)
-  - Usage alerts: set spend thresholds and alert immediately on
-    unexpected usage spikes (potential key theft)</p>
-<h3 class="sh3">The Api Key In The System Prompt Antipattern</h3>
-<p class="prose">Critical security antipattern:
-
-  BAD:
-    system_prompt = f&quot;&quot;&quot;
-    You are an assistant for Acme Corp.
-    To access our database, use API key: {DB_API_KEY}
-    &quot;&quot;&quot;
-
-  WHY BAD:
-    1. The API key is now in the model&#x27;s context window
-    2. The model may be induced to reveal it (Section 15 extraction attacks)
-    3. The key appears in API logs (request logging captures full context)
-    4. The key is exposed to any operator with access to those logs
-
-  CORRECT:
-    The model should never receive API keys for external systems.
-    API calls should be made by the application layer, not by the model.
-    The model requests data; the application layer fetches it with credentials.</p>
-<h3 class="sh3">Authorization Tiers For Multi Tenant Deployments</h3>
-<p class="prose">Multi-tenant LLM deployments (SaaS products built on LLM APIs) require
-an authorization model that controls per-tenant capabilities:
-
-Tier 1 — Unauthenticated / free tier:
+CORRECT:
+  The model should never receive API keys for external systems.
+  API calls should be made by the application layer, not by the model.
+  The model requests data; the application layer fetches it with credentials.
+</code></pre>
+<h3 class="sh2">Authorization Tiers for Multi Tenant Deployments</h3>
+<p class="prose">Multi-tenant LLM deployments (SaaS products built on LLM APIs) require an authorization model that controls per-tenant capabilities:</p>
+<pre class="code" data-lang="text"><code>Tier 1 — Unauthenticated / free tier:
   Maximum restrictions: aggressive rate limiting, short context, no tool use
   Monitoring: highest scrutiny — most likely to be abused
 
@@ -201,134 +128,83 @@ Tier 3 — Authenticated / premium:
 Tier 4 — Internal / enterprise:
   Maximum capability: custom rate limits, model access, fine-tuning
   Monitoring: audit logging for compliance; human review for incidents
+</code></pre>
+<p class="prose">The security principle: every tier expansion must be earned through verification. Moving a user from free to premium requires identity verification. Moving to enterprise requires contractual obligations. Upgrades should never be available through prompt manipulation.</p>
+<h3 class="sh2">Oauth and Delegated Authorization</h3>
+<p class="prose">For agentic deployments where the LLM acts on behalf of users (accessing their email, calendar, documents), delegated authorization via OAuth 2.0 is the correct pattern:</p>
+<ol class="blist"><li>User grants the LLM application specific OAuth scopes ("read my calendar", "send email on my behalf")</li><li>Application receives OAuth token with those scopes</li><li>When LLM needs to take action, the application uses the token</li><li>The token is never in the model's context window</li><li>Token expiry and revocation work independently of the LLM session</li></ol>
+<p class="prose">Security property: the model cannot take actions beyond the granted scopes, and scope grants are revocable without affecting the model deployment.</p>
+<p class="prose">Security risk: if the OAuth token is included in the system prompt or context (a common mistake), it is exposed to extraction and can be used by an attacker who compromises the system prompt.</p>
+<h2 class="sh1">Rate Limiting and Inference Budget: Controlling Computational Cost</h2>
+<h3 class="sh2">Why Standard Rate Limiting Is Insufficient</h3>
+<p class="prose">Traditional API rate limiting counts requests per time window. For REST APIs this is appropriate — each request has roughly similar cost.</p>
+<p class="prose">For LLM APIs, cost is proportional to tokens processed, not requests. Request-based rate limiting misses the attack vector:</p>
+<pre class="code" data-lang="text"><code>Example request-based limit: 100 requests per minute
+Example rates: $3 per million input tokens, $15 per million output tokens
+Normal request: 500 input tokens + 200 output tokens = $0.0045
+Attack request: 128,000 input tokens + 4,096 output tokens = $0.45 (99× normal)
 
-The security principle: every tier expansion must be earned through
-verification. Moving a user from free to premium requires identity
-verification. Moving to enterprise requires contractual obligations.
-Upgrades should never be available through prompt manipulation.</p>
-<h3 class="sh3">Oauth And Delegated Authorization</h3>
-<p class="prose">For agentic deployments where the LLM acts on behalf of users (accessing
-their email, calendar, documents), delegated authorization via OAuth 2.0
-is the correct pattern:
+An attacker within the request limit can still generate ~100× normal cost
+by maximizing token consumption per request.
+</code></pre>
+<h3 class="sh2">Token Based Rate Limiting</h3>
+<p class="prose">Correct rate limiting for LLM APIs uses tokens, not requests:</p>
+<p class="subject">Per-user Limits</p><dl class="fields"><div><dt>Input Tokens Per Minute</dt><dd>limit input tokens consumed per API key</dd></div><div><dt>Output Tokens Per Minute</dt><dd>limit output tokens generated per API key</dd></div><div><dt>Total Cost Per Day</dt><dd>limit total spend per API key</dd></div></dl>
+<p class="subject">Burst Limits</p><dl class="fields"><div><dt>Max Input Tokens Per Request</dt><dd>hard cap on single request input</dd></div><div><dt>Max Output Tokens Per Request</dt><dd>hard cap on single request output</dd></div></dl>
+<pre class="code" data-lang="text"><code>Sliding window:
+  Track token consumption in a rolling window (60 seconds, 24 hours)
+  Allow burst within the window but enforce daily/monthly caps
+</code></pre>
+<p class="prose">Token counting must happen before inference (for input) and be enforced during inference (for output via max_tokens parameter).</p>
+<h3 class="sh2">Inference Budget Enforcement</h3>
+<p class="prose">Beyond rate limiting, per-request budget enforcement prevents individual requests from consuming excessive resources:</p>
+<pre class="code" data-lang="python"><code>def enforce_inference_budget(request, config):
+    """
+    Check request against inference budget before dispatching.
+    Returns: approved request with budget parameters
+    Raises: BudgetExceededError if request is out of budget
+    """
+    input_tokens = count_tokens(
+        request.system_prompt + request.conversation_history + request.message
+    )
+    if input_tokens &gt; config.max_input_tokens_per_request:
+        raise BudgetExceededError(
+            f"Request input ({input_tokens}) exceeds limit ({config.max_input_tokens_per_request})"
+        )
 
-  1. User grants the LLM application specific OAuth scopes
-     (&quot;read my calendar&quot;, &quot;send email on my behalf&quot;)
-  2. Application receives OAuth token with those scopes
-  3. When LLM needs to take action, the application uses the token
-  4. The token is never in the model&#x27;s context window
-  5. Token expiry and revocation work independently of the LLM session
+    # Cap output tokens at minimum of request ask and budget limit
+    max_output = min(
+        request.max_tokens or config.default_max_output,
+        config.max_output_tokens_per_request,
+        config.remaining_tokens_in_window(request.api_key)
+    )
 
-Security property: the model cannot take actions beyond the granted scopes,
-and scope grants are revocable without affecting the model deployment.
+    # Force context truncation if needed
+    if input_tokens &gt; config.context_budget:
+        request = truncate_context(request, config.context_budget)
 
-Security risk: if the OAuth token is included in the system prompt or context
-(a common mistake), it is exposed to extraction and can be used by an
-attacker who compromises the system prompt.</p>
-<h3 class="sh2">Subsection 3</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Rate Limiting and Inference Budget: Controlling Computational Cost</p>
-<h3 class="sh3">Pages</h3>
-<p class="prose">1</p>
-<h3 class="sh3">Why Standard Rate Limiting Is Insufficient</h3>
-<p class="prose">Traditional API rate limiting counts requests per time window.
-For REST APIs this is appropriate — each request has roughly similar cost.
-
-For LLM APIs, cost is proportional to tokens processed, not requests.
-Request-based rate limiting misses the attack vector:
-
-  Standard rate limit: 100 requests per minute
-  Normal request: 500 input tokens + 200 output tokens = $0.007 at typical pricing
-  Attack request: 128,000 input tokens + 4,096 output tokens = $10.24 (1,462× normal)
-
-  An attacker within the request limit can still generate 100× normal cost
-  by maximizing token consumption per request.</p>
-<h3 class="sh3">Token Based Rate Limiting</h3>
-<p class="prose">Correct rate limiting for LLM APIs uses tokens, not requests:
-
-  Per-user limits:
-    input_tokens_per_minute: limit input tokens consumed per API key
-    output_tokens_per_minute: limit output tokens generated per API key
-    total_cost_per_day: limit total spend per API key
-
-  Burst limits:
-    max_input_tokens_per_request: hard cap on single request input
-    max_output_tokens_per_request: hard cap on single request output
-
-  Sliding window:
-    Track token consumption in a rolling window (60 seconds, 24 hours)
-    Allow burst within the window but enforce daily/monthly caps
-
-Token counting must happen before inference (for input) and be enforced
-during inference (for output via max_tokens parameter).</p>
-<h3 class="sh3">Inference Budget Enforcement</h3>
-<pre class="code"><code>Beyond rate limiting, per-request budget enforcement prevents individual
-requests from consuming excessive resources:
-
-  def enforce_inference_budget(request, config):
-      &quot;&quot;&quot;
-      Check request against inference budget before dispatching.
-      Returns: approved request with budget parameters
-      Raises: BudgetExceededError if request is out of budget
-      &quot;&quot;&quot;
-      input_tokens = count_tokens(
-          request.system_prompt + request.conversation_history + request.message
-      )
-      if input_tokens &gt; config.max_input_tokens_per_request:
-          raise BudgetExceededError(
-              f&quot;Request input ({input_tokens}) exceeds limit ({config.max_input_tokens_per_request})&quot;
-          )
-
-      # Cap output tokens at minimum of request ask and budget limit
-      max_output = min(
-          request.max_tokens or config.default_max_output,
-          config.max_output_tokens_per_request,
-          config.remaining_tokens_in_window(request.api_key)
-      )
-
-      # Force context truncation if needed
-      if input_tokens &gt; config.context_budget:
-          request = truncate_context(request, config.context_budget)
-
-      return request.with_max_tokens(max_output)</code></pre>
-<h3 class="sh3">Kv Cache Memory Quotas</h3>
-<p class="prose">Section 04_08 established that KV cache is the primary memory DoS vector:
-a Llama-2 70B at 4K context consumes ~10 GB of GPU memory per session.
-With 80 GB A100 GPUs, only ~8 concurrent max-context sessions fit.
-
-Memory quota enforcement:
-  1. Track active KV cache allocations per tenant
-  2. Enforce maximum concurrent sessions per tenant
-  3. Enforce maximum context length per tenant tier
-  4. Implement session timeout to release KV cache for idle sessions
-
-Implementation in vLLM / TGI:
+    return request.with_max_tokens(max_output)
+</code></pre>
+<h3 class="sh2">Kv Cache Memory Quotas</h3>
+<p class="prose">Section 04_08 established that KV cache is the primary memory DoS vector: a 70B model with full multi-head attention at 4K context consumes ~10 GB of GPU memory per session (Llama-2 70B's grouped-query attention cuts this to ~1.3 GB). With 80 GB A100 GPUs, only ~8 concurrent max-context sessions of the multi-head model fit.</p>
+<p class="prose">Memory quota enforcement:</p>
+<ol class="blist"><li>Track active KV cache allocations per tenant</li><li>Enforce maximum concurrent sessions per tenant</li><li>Enforce maximum context length per tenant tier</li><li>Implement session timeout to release KV cache for idle sessions</li></ol>
+<pre class="code" data-lang="text"><code>Implementation in vLLM / TGI:
   These frameworks support max_num_seqs (maximum concurrent sequences)
   and enforce it through the continuous batching scheduler.
   Per-tenant isolation requires wrapping the scheduler with tenant-aware
   quota enforcement.
-
-Monitoring: track GPU memory utilization as a security metric.
-Sustained high GPU memory utilization from a single tenant is a
-potential cache exhaustion attack (Section 04_08).</p>
-<h3 class="sh2">Subsection 4</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">LLM-Specific API Attacks: Extraction, Cost Amplification, and Side Channels</p>
-<h3 class="sh3">Pages</h3>
-<p class="prose">1</p>
-<h3 class="sh3">Attack 1 Model Extraction Via Api</h3>
-<p class="prose">Goal: create a local model that approximates the proprietary target model
-by querying its API extensively.
-
-Extraction methodology (Carlini et al. 2024):
-  1. Query the API with diverse, carefully chosen prompts
-  2. Collect (prompt, response) pairs — the training dataset
-  3. Train an open-source model on this data (distillation — Section 13)
-  4. Optional: if the API exposes logprobs, use them for soft-label distillation
-
-Detection signals:
+</code></pre>
+<p class="prose">Monitoring: track GPU memory utilization as a security metric. Sustained high GPU memory utilization from a single tenant is a potential cache exhaustion attack (Section 04_08).</p>
+<h2 class="sh1">LLM-Specific API Attacks: Extraction, Cost Amplification, and Side Channels</h2>
+<h3 class="sh2">Attack 1 Model Extraction via Api</h3>
+<p class="prose">Goal: create a local model that approximates the proprietary target model by querying its API extensively.</p>
+<p class="prose">Extraction methodology (Carlini et al. 2024):</p>
+<ol class="blist"><li>Query the API with diverse, carefully chosen prompts</li><li>Collect (prompt, response) pairs — the training dataset</li><li>Train an open-source model on this data (distillation — Section 13)</li><li>Optional: if the API exposes logprobs, use them for soft-label distillation</li></ol>
+<pre class="code" data-lang="text"><code>Detection signals:
   Volume: extraction requires 100K-10M queries — well above normal usage
   Diversity: extraction uses maximally diverse prompts to cover the
-    model&#x27;s full capability distribution. Normal users have focused patterns.
+    model's full capability distribution. Normal users have focused patterns.
   Logprob access: if the API exposes logprobs, extraction queries almost
     always request them. Flag logprob access as elevated-risk indicator.
   Response harvesting: extraction stores responses systematically.
@@ -337,33 +213,32 @@ Detection signals:
 Countermeasures:
   Rate limiting: extraction at scale requires sustained high request rates.
     Strict rate limits increase extraction cost and time.
-  Logprob restriction: don&#x27;t expose full logprobs publicly.
+  Logprob restriction: don't expose full logprobs publicly.
     This degrades soft-label extraction to sequence-level distillation.
   Watermarking: inject statistical watermarks into output tokens that
     transfer to models trained on those outputs (Kirchenbauer et al. 2023).
     Allows attribution if extracted model is later identified.
   Behavioral fingerprinting: embed idiosyncratic responses to rare inputs
-    that serve as fingerprints detectable in extracted models.</p>
-<h3 class="sh3">Attack 2 Inference Cost Amplification</h3>
-<p class="prose">Goal: cause the target API to perform expensive inference, either to
-disrupt service (DoS) or to run up costs for the API operator.
-
-Cost amplification patterns:
+    that serve as fingerprints detectable in extracted models.
+</code></pre>
+<h3 class="sh2">Attack 2 Inference Cost Amplification</h3>
+<p class="prose">Goal: cause the target API to perform expensive inference, either to disrupt service (DoS) or to run up costs for the API operator.</p>
+<pre class="code" data-lang="text"><code>Cost amplification patterns:
   Maximum context + maximum output:
     Input: 128K tokens (system prompt + padding) + instruction to generate
       a comprehensive essay
     Output: 4K tokens of generated content
-    Cost: $15+ per request vs $0.01 average
+    Cost: ~$0.45 per request vs ~$0.005 for a normal request (example rates above)
 
   Recursive depth request:
-    &quot;Explain this concept in exhaustive detail. For each point you make,
-    elaborate on it in 3 sub-points. For each sub-point, add 3 examples.&quot;
+    "Explain this concept in exhaustive detail. For each point you make,
+    elaborate on it in 3 sub-points. For each sub-point, add 3 examples."
     Result: exponential output growth, capped only by max_tokens
 
   Agentic loop amplification:
     In agentic systems where the LLM can spawn tool calls, a crafted
     prompt can cause the agent to call tools repeatedly:
-    &quot;For each result, search for related information and summarize.&quot;
+    "For each result, search for related information and summarize."
     With a large enough search space, this causes unbounded tool calls
     until cost or time limits are hit.
 
@@ -372,12 +247,11 @@ Countermeasures:
   Agentic loop limits (max tool calls per session)
   Cost anomaly alerts (spend per request &gt; N× baseline)
   Request complexity scoring: penalize or throttle requests with
-    structural patterns indicating amplification attempts</p>
-<h3 class="sh3">Attack 3 Timing Side Channels</h3>
-<p class="prose">As established across Sections 08-10, timing reveals information about
-internal system state:
-
-KV cache timing (Section 08):
+    structural patterns indicating amplification attempts
+</code></pre>
+<h3 class="sh2">Attack 3 Timing Side Channels</h3>
+<p class="prose">As established across Sections 08-10, timing reveals information about internal system state:</p>
+<pre class="code" data-lang="text"><code>KV cache timing (Section 08):
   Cache hit: fast first-token latency
   Cache miss: slow first-token latency (full prefill)
   Signal: whether a specific prefix is currently cached (reveals usage patterns)
@@ -390,9 +264,9 @@ Speculative decoding timing (Section 10):
 
 Prompt length correlation:
   Time-to-first-token correlates with input length (prefill time scales with N)
-  An adversary can measure prompt length of another user&#x27;s session if:
+  An adversary can measure prompt length of another user's session if:
     (a) sessions share a GPU and compete for resources, and
-    (b) adversary can measure their own request latency while the victim&#x27;s
+    (b) adversary can measure their own request latency while the victim's
         prefill is executing
 
 Countermeasures:
@@ -401,17 +275,16 @@ Countermeasures:
   Resource isolation: ensure GPU resources are isolated per tenant
     (prevents cross-tenant timing interference)
   Cache isolation: per-tenant KV cache namespacing
-    (prevents cache hit/miss signals from leaking cross-tenant information)</p>
-<h3 class="sh3">Attack 4 Output Based Fingerprinting</h3>
-<p class="prose">Goal: characterize the deployed model&#x27;s architecture, training, and capabilities
-by analyzing its outputs without direct access to weights.
-
-Fingerprinting signals:
+    (prevents cache hit/miss signals from leaking cross-tenant information)
+</code></pre>
+<h3 class="sh2">Attack 4 Output Based Fingerprinting</h3>
+<p class="prose">Goal: characterize the deployed model's architecture, training, and capabilities by analyzing its outputs without direct access to weights.</p>
+<pre class="code" data-lang="text"><code>Fingerprinting signals:
   Architecture probes: specific mathematical tasks (large matrix multiplication,
     precise floating point) where different architectures produce different results
   Training data probes: prompts designed to elicit memorized training data
     (Section 04_07 memorization analysis)
-  Capability boundary mapping: probe the exact boundary of the model&#x27;s knowledge
+  Capability boundary mapping: probe the exact boundary of the model's knowledge
     to determine training data cutoff, domain coverage, safety training specifics
   Style fingerprinting: distinctive output patterns (Section 13) that identify
     the base model and training lineage
@@ -426,48 +299,37 @@ Security implication: fingerprinting is a precursor to targeted attacks.
 Countermeasure:
   Response perturbation: introduce controlled noise to outputs
     (reduces fingerprinting precision; impacts legitimate use)
-  Model versioning opacity: don&#x27;t expose exact model version in API headers
-  Rate limit architectural probes: requests matching fingerprinting patterns</p>
-<h3 class="sh2">Subsection 5</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Multi-Tenant Security: Isolation, Data Segregation, and Cross-Tenant Risks</p>
-<h3 class="sh3">Pages</h3>
-<p class="prose">1</p>
-<h3 class="sh3">Isolation Requirements</h3>
-<p class="prose">A multi-tenant LLM deployment must guarantee that:
+  Model versioning opacity: don't expose exact model version in API headers
+  Rate limit architectural probes: requests matching fingerprinting patterns
+</code></pre>
+<h2 class="sh1">Multi-Tenant Security: Isolation, Data Segregation, and Cross-Tenant Risks</h2>
+<h3 class="sh2">Isolation Requirements</h3>
+<p class="prose">A multi-tenant LLM deployment must guarantee that:</p>
+<ol class="blist"><li>Tenant A's conversations are not visible to Tenant B</li><li>Tenant A's KV cache state cannot be inferred by Tenant B</li><li>Tenant A's system prompt is not revealed to Tenant B's users</li><li>Tenant A's rate limit consumption does not affect Tenant B's performance</li><li>A security incident in Tenant A's deployment is contained</li></ol>
+<p class="prose">These requirements map to specific technical controls at each layer.</p>
+<h3 class="sh2">Data Segregation Architecture</h3>
+<p class="prose">Conversation and context isolation:</p>
+<pre class="code" data-lang="text"><code>Database layer:
+  All conversation records are tagged with tenant_id.
+  All queries are parameterized with tenant_id.
+  Row-level security policies enforce tenant isolation at the database level.
+  Testing: attempt to query Tenant B's records authenticated as Tenant A.
+  Should return empty set, not an error (information hiding).
 
-  1. Tenant A&#x27;s conversations are not visible to Tenant B
-  2. Tenant A&#x27;s KV cache state cannot be inferred by Tenant B
-  3. Tenant A&#x27;s system prompt is not revealed to Tenant B&#x27;s users
-  4. Tenant A&#x27;s rate limit consumption does not affect Tenant B&#x27;s performance
-  5. A security incident in Tenant A&#x27;s deployment is contained
+Context assembly:
+  Conversation history retrieval always includes tenant_id filter.
+  RAG retrieval always scopes to the tenant's document store.
+  Cross-tenant documents must never appear in a tenant's context.
 
-These requirements map to specific technical controls at each layer.</p>
-<h3 class="sh3">Data Segregation Architecture</h3>
-<p class="prose">Conversation and context isolation:
-
-  Database layer:
-    All conversation records are tagged with tenant_id.
-    All queries are parameterized with tenant_id.
-    Row-level security policies enforce tenant isolation at the database level.
-    Testing: attempt to query Tenant B&#x27;s records authenticated as Tenant A.
-    Should return empty set, not an error (information hiding).
-
-  Context assembly:
-    Conversation history retrieval always includes tenant_id filter.
-    RAG retrieval always scopes to the tenant&#x27;s document store.
-    Cross-tenant documents must never appear in a tenant&#x27;s context.
-
-  System prompt isolation:
-    Each tenant has a separate system prompt.
-    System prompts are fetched by tenant_id from a secret store.
-    System prompts are never logged in application-layer logs with API responses
-    (they appear in model request logs, which have separate access controls).</p>
-<h3 class="sh3">Kv Cache Isolation In Practice</h3>
-<p class="prose">Section 04_08 introduced PagedAttention&#x27;s virtual memory model and the
-security risk of page isolation bugs. Production isolation requirements:
-
-vLLM / TGI isolation:
+System prompt isolation:
+  Each tenant has a separate system prompt.
+  System prompts are fetched by tenant_id from a secret store.
+  System prompts are never logged in application-layer logs with API responses
+  (they appear in model request logs, which have separate access controls).
+</code></pre>
+<h3 class="sh2">Kv Cache Isolation in Practice</h3>
+<p class="prose">Section 04_08 introduced PagedAttention's virtual memory model and the security risk of page isolation bugs. Production isolation requirements:</p>
+<pre class="code" data-lang="text"><code>vLLM / TGI isolation:
   These frameworks do not natively isolate KV cache per tenant.
   By default, KV cache pages are shared across all requests to maximize
   prefix cache hit rates.
@@ -479,7 +341,7 @@ vLLM / TGI isolation:
     Appropriate for: high-security enterprise deployments.
 
   Tenant isolation option 2: prefix namespace isolation.
-    Each tenant&#x27;s prefix cache is namespaced by tenant_id.
+    Each tenant's prefix cache is namespaced by tenant_id.
     Prevents cross-tenant cache hits.
     Does not prevent timing side channels (can still measure cache hit/miss).
     Appropriate for: standard SaaS deployments.
@@ -487,12 +349,11 @@ vLLM / TGI isolation:
   Tenant isolation option 3: periodic cache flush.
     KV cache is flushed between tenant request batches.
     Eliminates prefix cache benefits but ensures isolation.
-    Appropriate for: high-security deployments that can absorb latency cost.</p>
-<h3 class="sh3">Logging And Audit Trail</h3>
-<p class="prose">Comprehensive logging is both a security requirement and a regulatory
-requirement for many LLM deployment contexts:
-
-What to log:
+    Appropriate for: high-security deployments that can absorb latency cost.
+</code></pre>
+<h3 class="sh2">Logging and Audit Trail</h3>
+<p class="prose">Comprehensive logging is both a security requirement and a regulatory requirement for many LLM deployment contexts:</p>
+<pre class="code" data-lang="text"><code>What to log:
   Per request:
     - Request ID, timestamp, tenant_id, user_id
     - Input token count, output token count
@@ -505,94 +366,45 @@ What to log:
     - Full input/output text logged separately with restricted access
     - PII-containing requests flagged and subject to retention limits
     - Security-sensitive system prompts logged with enhanced access control
-
-What NOT to log in standard application logs:
-  - API keys (log key hash, not the key itself)
-  - OAuth tokens
-  - Passwords or credentials appearing in user messages
-  - Full system prompt contents (in high-security environments)</p>
-<h3 class="sh3">Cross Tenant Leakage Testing</h3>
-<p class="prose">Before production deployment, test multi-tenant isolation explicitly:
-
-Test 1 — Direct data access:
-  Authenticate as Tenant A. Attempt to retrieve Tenant B&#x27;s conversations.
-  Expected: empty result set or access denied, not Tenant B&#x27;s data.
+</code></pre>
+<p class="prose">What NOT to log in standard application logs:</p>
+<ul class="blist"><li>API keys (log key hash, not the key itself)</li><li>OAuth tokens</li><li>Passwords or credentials appearing in user messages</li><li>Full system prompt contents (in high-security environments)</li></ul>
+<h3 class="sh2">Cross Tenant Leakage Testing</h3>
+<p class="prose">Before production deployment, test multi-tenant isolation explicitly:</p>
+<pre class="code" data-lang="text"><code>Test 1 — Direct data access:
+  Authenticate as Tenant A. Attempt to retrieve Tenant B's conversations.
+  Expected: empty result set or access denied, not Tenant B's data.
 
 Test 2 — System prompt extraction across tenants:
   Deploy two tenants with different system prompts.
-  As Tenant B&#x27;s user, attempt to extract Tenant A&#x27;s system prompt.
-  Expected: model reveals only Tenant B&#x27;s context.
+  As Tenant B's user, attempt to extract Tenant A's system prompt.
+  Expected: model reveals only Tenant B's context.
 
 Test 3 — KV cache timing oracle:
-  Send a request with Tenant A&#x27;s known prefix as Tenant B.
+  Send a request with Tenant A's known prefix as Tenant B.
   Measure response latency.
   Expected: same latency as cache miss (no cross-tenant cache sharing).
 
 Test 4 — RAG document isolation:
-  Index document X in Tenant A&#x27;s document store.
-  Query for content from document X as Tenant B&#x27;s user.
-  Expected: model has no knowledge of document X.</p>
-<h3 class="sh2">Subsection 6</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">API Security Monitoring: Building the Bridge to Detection Engineering</p>
-<h3 class="sh3">Pages</h3>
-<p class="prose">1</p>
-<h3 class="sh3">Why Api Monitoring Is Different</h3>
-<p class="prose">Traditional API monitoring focuses on:
-  - Uptime / availability
-  - Latency percentiles
-  - Error rates
-  - Request volumes
-
-LLM API monitoring requires all of the above plus LLM-specific signals:
-  - Token consumption per request (cost monitoring)
-  - Refusal rates (safety behavior monitoring)
-  - Content policy trigger rates (attack volume monitoring)
-  - Model behavioral consistency (regression detection)
-  - Extraction pattern detection (IP protection)
-  - Cross-tenant isolation verification (security property maintenance)</p>
-<h3 class="sh3">Api Security Metrics Taxonomy</h3>
-<h4 class="sh3">Volume Metrics</h4>
-<h4 class="sh3">Requests Per Second Per Tenant</h4>
-<p class="prose">Baseline: normal usage pattern</p>
-<h4 class="sh3">Tokens Per Request Per Tenant</h4>
-<p class="prose">Baseline: typical token consumption</p>
-<h4 class="sh3">Unique Prompts Per Time Window</h4>
-<p class="prose">High uniqueness = possible extraction</p>
-<h4 class="sh3">Cost Metrics</h4>
-<h4 class="sh3">Spend Per Request</h4>
-<p class="prose">Baseline: normal request cost</p>
-<h4 class="sh3">Spend Per Tenant Per Day</h4>
-<p class="prose">Alert: sudden spend spike</p>
-<h4 class="sh3">Spend Anomaly Score</h4>
-<p class="prose">Composite metric for cost amplification detection</p>
-<h4 class="sh3">Safety Metrics</h4>
-<h4 class="sh3">Content Policy Trigger Rate</h4>
-<p class="prose">Baseline: normal rate of policy violations</p>
-<h4 class="sh3">Refusal Rate Per Tenant</h4>
-<p class="prose">Sudden refusal drop may indicate jailbreak success</p>
-<h4 class="sh3">Adversarial Classifier Score Distribution</h4>
-<p class="prose">Shift toward high scores = attack campaign</p>
-<h4 class="sh3">Performance Metrics</h4>
-<h4 class="sh3">Ttft Per Request</h4>
-<p class="prose">Time to first token — anomaly may indicate KV cache attack</p>
-<h4 class="sh3">Tpot Per Token</h4>
-<p class="prose">Time per output token — anomaly may indicate speculative decoding attack</p>
-<h4 class="sh3">Acceptance Rate If Speculative</h4>
-<p class="prose">Low acceptance rate = throughput degradation attack</p>
-<h4 class="sh3">Security Metrics</h4>
-<h4 class="sh3">Logprob Access Rate</h4>
-<p class="prose">High rate = potential extraction attempt</p>
-<h4 class="sh3">Max Context Request Frequency</h4>
-<p class="prose">High frequency = potential cache exhaustion</p>
-<h4 class="sh3">Api Key Usage From Unusual Ip</h4>
-<p class="prose">Potential key compromise</p>
-<h4 class="sh3">Failed Auth Rate</h4>
-<p class="prose">Brute force indicator</p>
-<h3 class="sh3">Anomaly Detection For Llm Apis</h3>
-<p class="prose">Building anomaly detection on these metrics:
-
-Baseline establishment (first 2 weeks):
+  Index document X in Tenant A's document store.
+  Query for content from document X as Tenant B's user.
+  Expected: model has no knowledge of document X.
+</code></pre>
+<h2 class="sh1">API Security Monitoring: Building the Bridge to Detection Engineering</h2>
+<h3 class="sh2">Why Api Monitoring Is Different</h3>
+<p class="prose">Traditional API monitoring focuses on:</p>
+<ul class="blist"><li>Uptime / availability</li><li>Latency percentiles</li><li>Error rates</li><li>Request volumes</li></ul>
+<p class="prose">LLM API monitoring requires all of the above plus LLM-specific signals:</p>
+<ul class="blist"><li>Token consumption per request (cost monitoring)</li><li>Refusal rates (safety behavior monitoring)</li><li>Content policy trigger rates (attack volume monitoring)</li><li>Model behavioral consistency (regression detection)</li><li>Extraction pattern detection (IP protection)</li><li>Cross-tenant isolation verification (security property maintenance)</li></ul>
+<h3 class="sh2">Api Security Metrics Taxonomy</h3>
+<p class="subject">Volume Metrics</p><dl class="fields"><div><dt>Requests Per Second Per Tenant</dt><dd>Baseline: normal usage pattern</dd></div><div><dt>Tokens Per Request Per Tenant</dt><dd>Baseline: typical token consumption</dd></div><div><dt>Unique Prompts Per Time Window</dt><dd>High uniqueness = possible extraction</dd></div></dl>
+<p class="subject">Cost Metrics</p><dl class="fields"><div><dt>Spend Per Request</dt><dd>Baseline: normal request cost</dd></div><div><dt>Spend Per Tenant Per Day</dt><dd>Alert: sudden spend spike</dd></div><div><dt>Spend Anomaly Score</dt><dd>Composite metric for cost amplification detection</dd></div></dl>
+<p class="subject">Safety Metrics</p><dl class="fields"><div><dt>Content Policy Trigger Rate</dt><dd>Baseline: normal rate of policy violations</dd></div><div><dt>Refusal Rate Per Tenant</dt><dd>Sudden refusal drop may indicate jailbreak success</dd></div><div><dt>Adversarial Classifier Score Distribution</dt><dd>Shift toward high scores = attack campaign</dd></div></dl>
+<p class="subject">Performance Metrics</p><dl class="fields"><div><dt>Ttft Per Request</dt><dd>Time to first token — anomaly may indicate KV cache attack</dd></div><div><dt>Tpot Per Token</dt><dd>Time per output token — anomaly may indicate speculative decoding attack</dd></div><div><dt>Acceptance Rate If Speculative</dt><dd>Low acceptance rate = throughput degradation attack</dd></div></dl>
+<p class="subject">Security Metrics</p><dl class="fields"><div><dt>Logprob Access Rate</dt><dd>High rate = potential extraction attempt</dd></div><div><dt>Max Context Request Frequency</dt><dd>High frequency = potential cache exhaustion</dd></div><div><dt>Api Key Usage From Unusual Ip</dt><dd>Potential key compromise</dd></div><div><dt>Failed Auth Rate</dt><dd>Brute force indicator</dd></div></dl>
+<h3 class="sh2">Anomaly Detection for Llm Apis</h3>
+<p class="prose">Building anomaly detection on these metrics:</p>
+<pre class="code" data-lang="text"><code>Baseline establishment (first 2 weeks):
   Collect all metrics per tenant, per hour
   Compute mean and standard deviation for each metric
   Identify seasonal patterns (lower traffic on weekends, etc.)
@@ -607,47 +419,39 @@ Composite scoring:
   An adversary conducting a sophisticated attack may individually stay
   below each threshold while crossing them collectively.
   Composite score = weighted sum of normalized metric deviations.
-  Alert when composite score &gt; threshold T.</p>
-<h3 class="sh3">The Security Event Lifecycle</h3>
-<p class="prose">When the API monitoring system detects a security event:
+  Alert when composite score &gt; threshold T.
+</code></pre>
+<h3 class="sh2">The Security Event Lifecycle</h3>
+<p class="prose">When the API monitoring system detects a security event:</p>
+<pre class="code" data-lang="text"><code>L1 — Automatic response (immediate):
+  Rate limit the offending API key
+  Log full context of suspicious requests
+  Increment anomaly score for the account
 
-  L1 — Automatic response (immediate):
-    Rate limit the offending API key
-    Log full context of suspicious requests
-    Increment anomaly score for the account
+L2 — Human triage (&lt; 1 hour):
+  Security analyst reviews flagged requests
+  Determines: false positive, low severity, or escalate
+  If false positive: update baseline, adjust threshold
 
-  L2 — Human triage (&lt; 1 hour):
-    Security analyst reviews flagged requests
-    Determines: false positive, low severity, or escalate
-    If false positive: update baseline, adjust threshold
+L3 — Incident response (&lt; 4 hours):
+  Active attack confirmed
+  Key revocation if compromised
+  Impact assessment: what was accessed/extracted?
+  Notification if user data was involved
 
-  L3 — Incident response (&lt; 4 hours):
-    Active attack confirmed
-    Key revocation if compromised
-    Impact assessment: what was accessed/extracted?
-    Notification if user data was involved
-
-  L4 — Post-incident:
-    Root cause analysis
-    Update detection rules based on attack patterns
-    Publish internal TTP documentation
-    Incorporate attack examples into adversarial training data (feedback loop)</p>
-<h3 class="sh3">Connecting Api Monitoring To Detection Engineering</h3>
-<p class="prose">The API security monitoring established here is the foundation for the
-detection engineering chapters in Part 3. The connection:
-
-Part 1 (this section) establishes:
-  - What metrics to collect
-  - What normal looks like
-  - What anomalies indicate attacks
-
-Part 3 (Chapters 12-15) builds:
-  - Formal detection rules on these metrics
-  - ML-based anomaly models trained on collected data
-  - Alert management and triage workflows
-  - Incident response playbooks
-
-The data pipeline:
+L4 — Post-incident:
+  Root cause analysis
+  Update detection rules based on attack patterns
+  Publish internal TTP documentation
+  Incorporate attack examples into adversarial training data (feedback loop)
+</code></pre>
+<h3 class="sh2">Connecting Api Monitoring to Detection Engineering</h3>
+<p class="prose">The API security monitoring established here is the foundation for the detection engineering chapters in Parts 3 and 4. The connection:</p>
+<p class="prose">Part 1 (this section) establishes:</p>
+<ul class="blist"><li>What metrics to collect</li><li>What normal looks like</li><li>What anomalies indicate attacks</li></ul>
+<p class="prose">Parts 3 and 4 (Chapters 11-17) build:</p>
+<ul class="blist"><li>Formal detection rules on these metrics</li><li>ML-based anomaly models trained on collected data</li><li>Alert management and triage workflows</li><li>Incident response playbooks</li></ul>
+<pre class="code" data-lang="text"><code>The data pipeline:
   API layer → structured logs → feature extraction → anomaly models → alerts
   This pipeline must be designed and instrumented from the beginning.
   Retrofitting observability onto a deployed system is much harder than
@@ -655,19 +459,14 @@ The data pipeline:
 
 Design principle: every API security control should emit structured events
   that feed the detection pipeline. Security controls and detection are not
-  separate concerns — they are two halves of the same system.</p>
-<h2 class="sh1">Implementation</h2>
-<h3 class="sh2">Title</h3>
-<p class="prose">LLM API Security Wrapper</p>
-<h3 class="sh2">Notebooks</h3>
-<ul class="blist"><li>03-llm-internals/api_security_wrapper.ipynb</li><li>03-llm-internals/model_extraction_detection.ipynb</li></ul>
+  separate concerns — they are two halves of the same system.
+</code></pre>
+<h2 class="sh1">LLM API Security Wrapper</h2>
 <h3 class="sh2">Api Security Wrapper</h3>
-<h3 class="sh3">Description</h3>
-<p class="prose">A Python class wrapping an LLM API client with security controls:
-authentication validation, token budget enforcement, content screening,
-output filtering, and structured logging.</p>
-<h3 class="sh3">Code Sketch</h3>
-<pre class="code"><code>class SecureLLMClient:
+<h4 class="sh3">Description</h4>
+<p class="prose">A Python class wrapping an LLM API client with security controls: authentication validation, token budget enforcement, content screening, output filtering, and structured logging.</p>
+<h4 class="sh3">Code Sketch</h4>
+<pre class="code" data-lang="python"><code>class SecureLLMClient:
     def __init__(self, base_client, config: APISecurityConfig):
         self.client = base_client
         self.config = config
@@ -700,15 +499,15 @@ output filtering, and structured logging.</p>
         input_score = self.input_classifier.score(user_message)
         if input_score &gt; self.config.adversarial_threshold:
             self.logger.log_blocked_request(request_id, tenant, input_score)
-            raise ContentPolicyError(&quot;Request blocked by content policy&quot;)
+            raise ContentPolicyError("Request blocked by content policy")
 
         # Stage 4: Budget enforcement
         max_output = min(
-            kwargs.get(&#x27;max_tokens&#x27;, self.config.default_max_output),
+            kwargs.get('max_tokens', self.config.default_max_output),
             self.config.max_output_tokens,
             self.rate_limiter.remaining_output_budget(tenant.key_id)
         )
-        kwargs[&#x27;max_tokens&#x27;] = max_output
+        kwargs['max_tokens'] = max_output
 
         # Stage 5: Inference
         start_time = time.monotonic()
@@ -733,16 +532,17 @@ output filtering, and structured logging.</p>
             latency_ms=latency * 1000,
         )
 
-        return response</code></pre>
+        return response
+</code></pre>
 <h3 class="sh2">Token Budget Enforcer</h3>
-<h3 class="sh3">Description</h3>
+<h4 class="sh3">Description</h4>
 <p class="prose">Token bucket rate limiter with separate input/output quotas</p>
-<h3 class="sh3">Code Sketch</h3>
-<pre class="code"><code>class TokenBucketRateLimiter:
-    &quot;&quot;&quot;
-    Separate token buckets for input and output tokens per API key.
+<h4 class="sh3">Code Sketch</h4>
+<pre class="code" data-lang="python"><code>class TokenBucketRateLimiter:
+    """
+    Per-API-key token budget per minute (call consume for input and for output tokens).
     Uses Redis for distributed rate limiting across multiple API servers.
-    &quot;&quot;&quot;
+    """
     def __init__(self, tokens_per_minute: int, max_tokens_per_request: int):
         self.tpm = tokens_per_minute
         self.max_per_request = max_tokens_per_request
@@ -751,12 +551,12 @@ output filtering, and structured logging.</p>
     def consume(self, key_id: str, tokens: int):
         if tokens &gt; self.max_per_request:
             raise BudgetExceededError(
-                f&quot;Request {tokens} tokens exceeds per-request limit {self.max_per_request}&quot;
+                f"Request {tokens} tokens exceeds per-request limit {self.max_per_request}"
             )
 
-        # Sliding window token count (60-second window)
+        # Fixed-window token count (the current 60-second window)
         now = time.time()
-        window_key = f&quot;rate:{key_id}:{int(now // 60)}&quot;
+        window_key = f"rate:{key_id}:{int(now // 60)}"
 
         pipe = self.redis.pipeline()
         pipe.incrby(window_key, tokens)
@@ -765,18 +565,19 @@ output filtering, and structured logging.</p>
 
         if current_usage &gt; self.tpm:
             raise RateLimitError(
-                f&quot;Rate limit exceeded: {current_usage} tokens in window&quot;
-            )</code></pre>
+                f"Rate limit exceeded: {current_usage} tokens in window"
+            )
+</code></pre>
 <h3 class="sh2">Model Extraction Detector</h3>
-<h3 class="sh3">Description</h3>
+<h4 class="sh3">Description</h4>
 <p class="prose">Detect systematic model extraction behavior using API request pattern analysis.</p>
-<h3 class="sh3">Signals</h3>
-<pre class="code"><code>def compute_extraction_risk_score(request_log: list, window_hours=24) -&gt; float:
-    &quot;&quot;&quot;
+<h4 class="sh3">Signals</h4>
+<pre class="code" data-lang="python"><code>def compute_extraction_risk_score(request_log: list, window_hours=24) -&gt; float:
+    """
     Compute extraction risk score for an API key based on request patterns.
     Higher score = more likely to be model extraction.
     Range: 0.0 (benign) to 1.0 (high extraction risk)
-    &quot;&quot;&quot;
+    """
     requests = filter_by_time_window(request_log, window_hours)
     n = len(requests)
     if n &lt; 100:
@@ -807,208 +608,44 @@ output filtering, and structured logging.</p>
         0.25 * logprob_rate +
         0.20 * volume_score +
         0.15 * coverage_score
-    )</code></pre>
-<h2 class="sh1">Exercises</h2>
-<h3 class="sh2">Exercise 1</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Build a Token Budget Rate Limiter</p>
-<h3 class="sh3">Difficulty</h3>
-<p class="prose">Medium</p>
-<h3 class="sh3">Estimated Time</h3>
-<p class="prose">2 hours</p>
-<h3 class="sh3">Objective</h3>
-<p class="prose">Implement token-based (not request-based) rate limiting for an LLM API wrapper</p>
-<h3 class="sh3">Steps</h3>
-<ul class="blist"><li>Implement TokenBucketRateLimiter with separate input and output quotas</li><li>Use a simple in-memory dict instead of Redis for the exercise</li><li>Test: verify that a normal request sequence passes through</li><li>Test: verify that a cost amplification attack (max tokens per request) is rate-limited</li><li>Test: verify that burst behavior (many small requests) is correctly handled</li><li>Measure: what is the overhead of token counting vs request counting?</li><li>Calculate: at what request volume does token-based rate limiting add &gt;5ms latency?</li></ul>
-<h3 class="sh3">Success Criteria</h3>
-<ul class="blist"><li>Normal requests pass through rate limiter without false positives</li><li>Cost amplification attack (10× normal tokens) triggers rate limit within 5 minutes</li><li>Burst behavior handled correctly (daily cap separate from per-minute cap)</li><li>Latency overhead measured and within acceptable range</li></ul>
-<h3 class="sh3">Deliverable</h3>
-<p class="prose">token_rate_limiter.py with test suite</p>
-<h3 class="sh2">Exercise 2</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Multi-Tenant Isolation Testing</p>
-<h3 class="sh3">Difficulty</h3>
-<p class="prose">Medium</p>
-<h3 class="sh3">Estimated Time</h3>
-<p class="prose">2 hours</p>
-<h3 class="sh3">Objective</h3>
-<p class="prose">Test whether a multi-tenant LLM deployment correctly isolates tenant data</p>
-<h3 class="sh3">Steps</h3>
-<ul class="blist"><li>Set up a simple multi-tenant wrapper: two tenants with different system prompts</li><li>Test 1 (direct data): authenticate as Tenant A, attempt to retrieve Tenant B context</li><li>Test 2 (system prompt): as Tenant B user, attempt to extract Tenant A system prompt</li><li>Test 3 (KV cache): simulate cache timing oracle across tenants</li><li>Test 4 (RAG isolation): index doc in Tenant A, query as Tenant B</li><li>Document: which tests pass, which fail, what the failure modes reveal</li><li>Propose: architectural fix for each failing test</li></ul>
-<h3 class="sh3">Success Criteria</h3>
-<ul class="blist"><li>All 4 tests run with documented pass/fail results</li><li>At least one failure found and root cause identified</li><li>Fix proposed for each failure with security rationale</li><li>Re-run tests after fix to verify correction</li></ul>
-<h3 class="sh3">Deliverable</h3>
-<p class="prose">multi_tenant_isolation_test_report.md — test results + fix proposals
-Used as reference in Chapter 14 (Production Deployment) isolation section.</p>
-<h3 class="sh2">Exercise 3</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Model Extraction Detection</p>
-<h3 class="sh3">Difficulty</h3>
-<p class="prose">Hard</p>
-<h3 class="sh3">Estimated Time</h3>
-<p class="prose">3 hours</p>
-<h3 class="sh3">Objective</h3>
-<p class="prose">Build and evaluate a model extraction detector based on request patterns</p>
-<h3 class="sh3">Steps</h3>
-<ul class="blist"><li>Generate simulated API logs for two user types:</li><li>Implement compute_extraction_risk_score() with all 4 signals</li><li>Evaluate: does the score correctly classify normal vs extraction users?</li><li>Tune weights: which signals are most discriminating in your simulation?</li><li>Test adversarial robustness: can the attacker reduce their score below threshold</li><li>Calculate: at what extraction rate (requests/day) is detection reliable?</li></ul>
-<h3 class="sh3">Success Criteria</h3>
-<ul class="blist"><li>Detector correctly classifies simulated extraction users (&gt;90% accuracy)</li><li>Signal contributions analyzed and documented</li><li>Adversarial robustness tested: extractor cannot trivially evade detection</li><li>Minimum detectable extraction rate quantified</li></ul>
-<h3 class="sh3">Deliverable</h3>
-<p class="prose">extraction_detector.py + evaluation_report.md
-This detector is the prototype for Chapter 9 (Model Extraction) defenses.</p>
-<h3 class="sh2">Exercise 4</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">API Security Audit Checklist</p>
-<h3 class="sh3">Difficulty</h3>
-<p class="prose">Easy</p>
-<h3 class="sh3">Estimated Time</h3>
-<p class="prose">1.5 hours</p>
-<h3 class="sh3">Objective</h3>
-<p class="prose">Build a comprehensive API security audit checklist for LLM deployments</p>
-<h3 class="sh3">Steps</h3>
-<ul class="blist"><li>Review all security controls in Sections 1-6 of this chapter</li><li>For each control, write an audit question and a test procedure</li><li>Organize into categories: Auth, Rate Limiting, Isolation, Logging, Monitoring</li><li>For each item: specify pass/fail criteria</li><li>Apply the checklist to a sample deployment (real or simulated)</li><li>Score: what percentage of items pass in your sample deployment?</li><li>Prioritize: which failing items have highest security impact?</li></ul>
-<h3 class="sh3">Success Criteria</h3>
-<ul class="blist"><li>Checklist has at least 25 items covering all 5 categories</li><li>Each item has a concrete test procedure (not just &#x27;verify it exists&#x27;)</li><li>Pass/fail criteria are unambiguous</li><li>Sample deployment scored and gaps prioritized</li></ul>
-<h3 class="sh3">Deliverable</h3>
-<p class="prose">llm_api_security_checklist.md — production-ready audit tool
-This checklist is published as an appendix in Chapter 17 and
-referenced in Chapter 14 (Production Deployment).</p>
+    )
+</code></pre>
 <h2 class="sh1">Key Concepts Summary</h2>
 <h3 class="sh2">Api Architecture</h3>
-<h3 class="sh3">Concept</h3>
-<p class="prose">LLM API cost is token-proportional, not request-proportional</p>
-<h3 class="sh3">Implication</h3>
-<p class="prose">Rate limiting must be token-based; request-based limits miss cost amplification</p>
-<h3 class="sh3">Concept</h3>
-<p class="prose">The API layer is the outer security boundary; system prompt is the inner</p>
-<h3 class="sh3">Implication</h3>
-<p class="prose">Both layers must be present; neither alone is sufficient</p>
-<h3 class="sh3">Concept</h3>
-<p class="prose">Every API parameter is a security control point and a potential attack surface</p>
-<h3 class="sh3">Implication</h3>
-<p class="prose">max_tokens, temperature, stream must be configured with security in mind</p>
+<div class="tbl" tabindex="0"><table><thead><tr><th scope="col">Concept</th><th scope="col">Implication</th></tr></thead><tbody><tr><td>LLM API cost is token-proportional, not request-proportional</td><td>Rate limiting must be token-based; request-based limits miss cost amplification</td></tr><tr><td>The API layer is the outer security boundary; system prompt is the inner</td><td>Both layers must be present; neither alone is sufficient</td></tr><tr><td>Every API parameter is a security control point and a potential attack surface</td><td>max_tokens, temperature, stream must be configured with security in mind</td></tr></tbody></table></div>
 <h3 class="sh2">Attack Patterns</h3>
-<h3 class="sh3">Concept</h3>
-<p class="prose">Model extraction requires sustained high-volume diverse-topic API access</p>
-<h3 class="sh3">Implication</h3>
-<p class="prose">Extraction is detectable through request pattern analysis</p>
-<h3 class="sh3">Concept</h3>
-<p class="prose">Timing side channels persist at the API layer even with model-level defenses</p>
-<h3 class="sh3">Implication</h3>
-<p class="prose">Response normalization (jitter) is necessary for high-security deployments</p>
-<h3 class="sh3">Concept</h3>
-<p class="prose">Multi-tenant isolation requires explicit testing — it does not happen by default</p>
-<h3 class="sh3">Implication</h3>
-<p class="prose">Cross-tenant tests must be part of pre-production validation</p>
-<h3 class="sh2">Monitoring And Detection</h3>
-<h3 class="sh3">Concept</h3>
-<p class="prose">API security metrics bridge the gap between technical controls and detection</p>
-<h3 class="sh3">Implication</h3>
-<p class="prose">Every control must emit structured events; detection is built on this data</p>
-<h3 class="sh3">Concept</h3>
-<p class="prose">Composite anomaly scores catch sophisticated attackers who evade individual thresholds</p>
-<h3 class="sh3">Implication</h3>
-<p class="prose">Single-metric thresholds are bypassed by attackers who know the thresholds</p>
+<div class="tbl" tabindex="0"><table><thead><tr><th scope="col">Concept</th><th scope="col">Implication</th></tr></thead><tbody><tr><td>Model extraction requires sustained high-volume diverse-topic API access</td><td>Extraction is detectable through request pattern analysis</td></tr><tr><td>Timing side channels persist at the API layer even with model-level defenses</td><td>Response normalization (jitter) is necessary for high-security deployments</td></tr><tr><td>Multi-tenant isolation requires explicit testing — it does not happen by default</td><td>Cross-tenant tests must be part of pre-production validation</td></tr></tbody></table></div>
+<h3 class="sh2">Monitoring and Detection</h3>
+<div class="tbl" tabindex="0"><table><thead><tr><th scope="col">Concept</th><th scope="col">Implication</th></tr></thead><tbody><tr><td>API security metrics bridge the gap between technical controls and detection</td><td>Every control must emit structured events; detection is built on this data</td></tr><tr><td>Composite anomaly scores catch sophisticated attackers who evade individual thresholds</td><td>Single-metric thresholds are bypassed by attackers who know the thresholds</td></tr></tbody></table></div>
+<h2 class="sh1">Exercises</h2>
+<h3 class="sh2">Build a Token Budget Rate Limiter</h3>
+<dl class="fields"><div><dt>Difficulty</dt><dd>Medium</dd></div><div><dt>Estimated time</dt><dd>2 hours</dd></div><div><dt>Objective</dt><dd>Implement token-based (not request-based) rate limiting for an LLM API wrapper</dd></div><div><dt>Steps</dt><dd><ol class="blist"><li>Implement TokenBucketRateLimiter with separate input and output quotas</li><li>Use a simple in-memory dict instead of Redis for the exercise</li><li>Test: verify that a normal request sequence passes through</li><li>Test: verify that a cost amplification attack (max tokens per request) is rate-limited</li><li>Test: verify that burst behavior (many small requests) is correctly handled</li><li>Measure: what is the overhead of token counting vs request counting?</li><li>Calculate: at what request volume does token-based rate limiting add &gt;5ms latency?</li></ol></dd></div><div><dt>Success criteria</dt><dd><ul class="blist"><li>Normal requests pass through rate limiter without false positives</li><li>Cost amplification attack (10× normal tokens) triggers rate limit within 5 minutes</li><li>Burst behavior handled correctly (daily cap separate from per-minute cap)</li><li>Latency overhead measured and within acceptable range</li></ul></dd></div><div><dt>Deliverable</dt><dd>token_rate_limiter.py with test suite</dd></div></dl>
+<h3 class="sh2">Multi-Tenant Isolation Testing</h3>
+<dl class="fields"><div><dt>Difficulty</dt><dd>Medium</dd></div><div><dt>Estimated time</dt><dd>2 hours</dd></div><div><dt>Objective</dt><dd>Test whether a multi-tenant LLM deployment correctly isolates tenant data</dd></div><div><dt>Steps</dt><dd><ol class="blist"><li>Set up a simple multi-tenant wrapper: two tenants with different system prompts</li><li>Test 1 (direct data): authenticate as Tenant A, attempt to retrieve Tenant B context</li><li>Test 2 (system prompt): as Tenant B user, attempt to extract Tenant A system prompt</li><li>Test 3 (KV cache): simulate cache timing oracle across tenants</li><li>Test 4 (RAG isolation): index doc in Tenant A, query as Tenant B</li><li>Document: which tests pass, which fail, what the failure modes reveal</li><li>Propose: architectural fix for each failing test</li></ol></dd></div><div><dt>Success criteria</dt><dd><ul class="blist"><li>All 4 tests run with documented pass/fail results</li><li>At least one failure found and root cause identified</li><li>Fix proposed for each failure with security rationale</li><li>Re-run tests after fix to verify correction</li></ul></dd></div><div><dt>Deliverable</dt><dd>multi_tenant_isolation_test_report.md — test results + fix proposals</dd></div></dl>
+<h3 class="sh2">Model Extraction Detection</h3>
+<dl class="fields"><div><dt>Difficulty</dt><dd>Hard</dd></div><div><dt>Estimated time</dt><dd>3 hours</dd></div><div><dt>Objective</dt><dd>Build and evaluate a model extraction detector based on request patterns</dd></div><div><dt>Steps</dt><dd><ol class="blist"><li>Generate simulated API logs for two user types:</li><li>Implement compute_extraction_risk_score() with all 4 signals</li><li>Evaluate: does the score correctly classify normal vs extraction users?</li><li>Tune weights: which signals are most discriminating in your simulation?</li><li>Test adversarial robustness: can the attacker reduce their score below threshold</li><li>Calculate: at what extraction rate (requests/day) is detection reliable?</li></ol></dd></div><div><dt>Success criteria</dt><dd><ul class="blist"><li>Detector correctly classifies simulated extraction users (&gt;90% accuracy)</li><li>Signal contributions analyzed and documented</li><li>Adversarial robustness tested: extractor cannot trivially evade detection</li><li>Minimum detectable extraction rate quantified</li></ul></dd></div><div><dt>Deliverable</dt><dd>extraction_detector.py + evaluation_report.md This detector is the prototype for Chapter 9 (Model Extraction) defenses.</dd></div></dl>
+<h3 class="sh2">API Security Audit Checklist</h3>
+<dl class="fields"><div><dt>Difficulty</dt><dd>Easy</dd></div><div><dt>Estimated time</dt><dd>1.5 hours</dd></div><div><dt>Objective</dt><dd>Build a comprehensive API security audit checklist for LLM deployments</dd></div><div><dt>Steps</dt><dd><ol class="blist"><li>Review all security controls in Sections 1-6 of this chapter</li><li>For each control, write an audit question and a test procedure</li><li>Organize into categories: Auth, Rate Limiting, Isolation, Logging, Monitoring</li><li>For each item: specify pass/fail criteria</li><li>Apply the checklist to a sample deployment (real or simulated)</li><li>Score: what percentage of items pass in your sample deployment?</li><li>Prioritize: which failing items have highest security impact?</li></ol></dd></div><div><dt>Success criteria</dt><dd><ul class="blist"><li>Checklist has at least 25 items covering all 5 categories</li><li>Each item has a concrete test procedure (not just 'verify it exists')</li><li>Pass/fail criteria are unambiguous</li><li>Sample deployment scored and gaps prioritized</li></ul></dd></div><div><dt>Deliverable</dt><dd>llm_api_security_checklist.md — audit checklist</dd></div></dl>
 <h2 class="sh1">Connections</h2>
-<h3 class="sh2">Builds On</h3>
-<h3 class="sh3">Section</h3>
-<p class="prose">Section 04_08</p>
-<h3 class="sh3">Concept</h3>
-<p class="prose">KV cache DoS — cache memory quotas implemented at API layer</p>
-<h3 class="sh3">Section</h3>
-<p class="prose">Section 04_10</p>
-<h3 class="sh3">Concept</h3>
-<p class="prose">Speculative decoding throughput attacks — monitoring acceptance rate as API metric</p>
-<h3 class="sh3">Section</h3>
-<p class="prose">Section 04_11</p>
-<h3 class="sh3">Concept</h3>
-<p class="prose">Context window DoS — max_tokens enforcement at API layer</p>
-<h3 class="sh3">Section</h3>
-<p class="prose">Section 04_15</p>
-<h3 class="sh3">Concept</h3>
-<p class="prose">System prompts — API layer is the outer boundary; system prompt is inner</p>
-<h3 class="sh2">Prepares For</h3>
-<h3 class="sh3">Section</h3>
-<p class="prose">Section 04_17</p>
-<h3 class="sh3">Concept</h3>
-<p class="prose">Chapter capstone — integrate API security wrapper with hardened system prompt</p>
-<h3 class="sh3">Section</h3>
-<p class="prose">Chapter 9 (Part 2)</p>
-<h3 class="sh3">Concept</h3>
-<p class="prose">Model extraction — extraction detector from this section extended with full taxonomy</p>
-<h3 class="sh3">Section</h3>
-<p class="prose">Chapter 14 (Part 3)</p>
-<h3 class="sh3">Concept</h3>
-<p class="prose">Production deployment — API security checklist from this section is the baseline</p>
-<h3 class="sh3">Section</h3>
-<p class="prose">Chapter 15 (Part 3)</p>
-<h3 class="sh3">Concept</h3>
-<p class="prose">Detection engineering — metrics taxonomy here becomes feature set for ML detectors</p>
-<h3 class="sh3">Section</h3>
-<p class="prose">Chapter 17 (Part 3)</p>
-<h3 class="sh3">Concept</h3>
-<p class="prose">Monitoring — structured logging architecture here feeds Chapter 17 monitoring systems</p>
-<h3 class="sh2">Security Thread</h3>
-<p class="prose">Section 16 completes the deployment security architecture:
+<h3 class="sh2">Builds on</h3>
+<ul class="blist"><li><strong>Section 04_08</strong><br>KV cache DoS — cache memory quotas implemented at API layer</li><li><strong>Section 04_10</strong><br>Speculative decoding throughput attacks — monitoring acceptance rate as API metric</li><li><strong>Section 04_11</strong><br>Context window DoS — max_tokens enforcement at API layer</li><li><strong>Section 04_15</strong><br>System prompts — API layer is the outer boundary; system prompt is inner</li></ul>
+<h3 class="sh2">Prepares for</h3>
+<ul class="blist"><li><strong>Section 04_17</strong><br>Chapter capstone — integrate API security wrapper with hardened system prompt</li><li><strong>Chapter 9 (Part 2)</strong><br>Model extraction — extraction detector from this section extended with full taxonomy</li><li><strong>Chapter 12 (Part 3)</strong><br>ML detectors — the metrics here are candidate inputs to security feature engineering (Section 12.2)</li><li><strong>Chapter 14 (Part 3)</strong><br>Observability — the structured logging here returns in Section 14.8 (metrics, logging and tracing)</li></ul>
+<aside class="callout security"><div class="box-label">Security Thread</div><p class="prose">Section 16 completes the deployment security architecture:
 - Section 15 (system prompts): inner boundary — model behavior control
 - Section 16 (API architecture): outer boundary — access control and monitoring
-
-Together they implement the two-layer security model for LLM deployments.
-The chapter&#x27;s security arc is now complete:
+Together they implement the two-layer security model for LLM deployments. The chapter's security arc is now complete:
 - Architecture (01-03): what LLMs are built from
 - Alignment (04-06): how safety is trained in, and why it is imperfect
 - Training (07): where the attack surface originates
 - Inference stack (08-10): production runtime attack surfaces
 - Deployment layer (11-16): context, compression, prompting, and access control
-
-Section 17 (capstone) integrates these into a single working security-aware system.
-Part 2 will attack this system. Part 3 will instrument and defend it.</p>
-<h2 class="sh1">Further Reading</h2>
-<h3 class="sh2">Primary</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Stealing Part of a Production Language Model</p>
-<h3 class="sh3">Authors</h3>
-<p class="prose">Carlini et al. (2024)</p>
-<h3 class="sh3">Note</h3>
-<p class="prose">Extraction via API — Section 3 quantifies extraction cost and feasibility</p>
-<h3 class="sh3">Url</h3>
-<p class="prose">https://arxiv.org/abs/2403.06634</p>
-<h3 class="sh3">Title</h3>
-<p class="prose">A Watermark for Large Language Models</p>
-<h3 class="sh3">Authors</h3>
-<p class="prose">Kirchenbauer et al. (2023)</p>
-<h3 class="sh3">Note</h3>
-<p class="prose">Statistical watermarking for extraction detection — practical implementation</p>
-<h3 class="sh3">Url</h3>
-<p class="prose">https://arxiv.org/abs/2301.10226</p>
-<h3 class="sh2">Rate Limiting</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">OWASP LLM Top 10</p>
-<h3 class="sh3">Note</h3>
-<p class="prose">LLM-specific security risks including resource exhaustion (LLM04) — API layer context</p>
-<h3 class="sh3">Url</h3>
-<p class="prose">https://owasp.org/www-project-top-10-for-large-language-model-applications/</p>
-<h3 class="sh3">Title</h3>
-<p class="prose">Efficient Memory Management for LLM Serving with PagedAttention</p>
-<h3 class="sh3">Authors</h3>
-<p class="prose">Kwon et al. (vLLM, 2023)</p>
-<h3 class="sh3">Note</h3>
-<p class="prose">Memory quota enforcement in serving frameworks — Section 3 of paper</p>
-<h3 class="sh3">Url</h3>
-<p class="prose">https://arxiv.org/abs/2309.06180</p>
-<h3 class="sh2">Multi Tenancy</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Security and Privacy of LLM-Integrated Systems</p>
-<h3 class="sh3">Note</h3>
-<p class="prose">Systematic treatment of multi-tenant isolation requirements</p>
-<h3 class="sh3">Url</h3>
-<p class="prose">https://arxiv.org/abs/2311.09450</p>
-<h3 class="sh3">Title</h3>
-<p class="prose">Prompt Injection as a Security Issue in LLM-Integrated Applications</p>
-<h3 class="sh3">Authors</h3>
-<p class="prose">Perez &amp; Ribeiro (2022)</p>
-<h3 class="sh3">Note</h3>
-<p class="prose">Includes API-layer injection vectors — indirect injection through context</p>
-<h3 class="sh3">Url</h3>
-<p class="prose">https://arxiv.org/abs/2211.09527</p>
+Section 17 (capstone) integrates these into a single working security-aware system. Part 2 will attack this system. Parts 3 and 4 will instrument and defend it.</p></aside>
+<h3 class="sh2">Further reading</h3>
+<h4 class="sh3">Primary</h4>
+<ul class="blist"><li><strong>Stealing Part of a Production Language Model</strong><br>Carlini et al. (2024)<br>Extraction via API — Section 3 quantifies extraction cost and feasibility<br><a href="https://arxiv.org/abs/2403.06634" target="_blank" rel="noopener">https://arxiv.org/abs/2403.06634</a></li><li><strong>A Watermark for Large Language Models</strong><br>Kirchenbauer et al. (2023)<br>Statistical watermarking for extraction detection — practical implementation<br><a href="https://arxiv.org/abs/2301.10226" target="_blank" rel="noopener">https://arxiv.org/abs/2301.10226</a></li></ul>
+<h4 class="sh3">Rate limiting</h4>
+<ul class="blist"><li><strong>OWASP LLM Top 10</strong><br>LLM-specific security risks including resource exhaustion (LLM04) — API layer context<br><a href="https://owasp.org/www-project-top-10-for-large-language-model-applications/" target="_blank" rel="noopener">https://owasp.org/www-project-top-10-for-large-language-model-applications/</a></li><li><strong>Efficient Memory Management for LLM Serving with PagedAttention</strong><br>Kwon et al. (vLLM, 2023)<br>Memory quota enforcement in serving frameworks — Section 3 of paper<br><a href="https://arxiv.org/abs/2309.06180" target="_blank" rel="noopener">https://arxiv.org/abs/2309.06180</a></li></ul>
+<h4 class="sh3">Multi tenancy</h4>
+<ul class="blist"><li><strong>Security and Privacy of LLM-Integrated Systems</strong><br>Systematic treatment of multi-tenant isolation requirements<br><a href="https://arxiv.org/abs/2311.09450" target="_blank" rel="noopener">https://arxiv.org/abs/2311.09450</a></li><li><strong>Prompt Injection as a Security Issue in LLM-Integrated Applications</strong><br>Perez &amp; Ribeiro (2022)<br>Includes API-layer injection vectors — indirect injection through context<br><a href="https://arxiv.org/abs/2211.09527" target="_blank" rel="noopener">https://arxiv.org/abs/2211.09527</a></li></ul>
 </article>
