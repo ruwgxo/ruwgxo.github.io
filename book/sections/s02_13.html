@@ -1,131 +1,102 @@
 <article>
 <header class="sec-header">
-<div class="badge">Chapter 2 · Section 13 · ~5 pages</div>
+<div class="badge">Chapter 2 · Section 13</div>
 <h1>Gradient Clipping and Stability</h1>
 <div class="tags"><span class="tag">gradient-clipping</span><span class="tag">exploding-gradients</span><span class="tag">training-stability</span><span class="tag">numerical-stability</span><span class="tag">rnn-training</span></div>
 </header>
 <h2 class="sh1">Overview</h2>
-<p class="prose">Deep neural networks, especially recurrent networks, suffer from exploding
-gradients - gradients become astronomically large during backpropagation,
-causing training to diverge. A single bad update can destroy days of training.
-
-Gradient clipping is a simple but essential technique that prevents this
-catastrophe by capping gradient magnitudes. It&#x27;s not elegant, but it works,
-and it&#x27;s absolutely critical for training RNNs, LSTMs, and very deep networks.
-
-You&#x27;ll understand why gradients explode (repeated multiplication in deep
-networks), implement both value-based and norm-based clipping, learn when
-to apply it (RNNs always, deep CNNs sometimes), tune clipping thresholds,
-handle mixed precision training, and master numerical stability techniques
-that prevent training from breaking.</p>
-<h2 class="sh1">Learning Objectives</h2>
-<h3 class="sh2">Conceptual</h3>
+<aside class="callout note"><div class="box-label">About the Figures</div><p class="prose">Figures in this section that are neither printed by its own code nor attributed to a named source are illustrative values chosen to show the method, not measurements.</p></aside>
+<p class="prose">Deep neural networks, especially recurrent networks, suffer from exploding gradients - gradients become astronomically large during backpropagation, causing training to diverge. A single bad update can destroy days of training.</p>
+<p class="prose">Gradient clipping is a simple but essential technique that prevents this catastrophe by capping gradient magnitudes. It's not elegant, but it works, and it's absolutely critical for training RNNs, LSTMs, and very deep networks.</p>
+<p class="prose">You'll understand why gradients explode (repeated multiplication in deep networks), implement both value-based and norm-based clipping, learn when to apply it (RNNs always, deep CNNs sometimes), tune clipping thresholds, handle mixed precision training, and master numerical stability techniques that prevent training from breaking.</p>
+<div class="box objectives"><div class="box-label">Learning objectives</div>
+<div class="group">Conceptual</div>
 <ul class="blist"><li>Understand exploding gradient problem (repeated multiplication)</li><li>Grasp why RNNs particularly susceptible to gradient explosion</li><li>Know difference between value clipping and norm clipping</li><li>Recognize signs of gradient instability</li><li>Connect to vanishing gradients (opposite problem)</li><li>Understand numerical stability in floating-point arithmetic</li></ul>
-<h3 class="sh2">Practical</h3>
+<div class="group">Practical</div>
 <ul class="blist"><li>Implement gradient clipping by value</li><li>Implement gradient clipping by norm (more common)</li><li>Monitor gradient norms during training</li><li>Tune clipping threshold systematically</li><li>Handle mixed precision (FP16) gradient issues</li><li>Debug training instabilities</li></ul>
-<h3 class="sh2">Security Focused</h3>
+<div class="group">Security focused</div>
 <ul class="blist"><li>Gradient explosion can be triggered by adversarial inputs</li><li>Clipping affects gradient-based model extraction</li><li>Stability techniques affect adversarial training</li><li>Numerical instabilities exploitable in some attacks</li></ul>
+</div>
 <h2 class="sh1">Prerequisites</h2>
 <ul class="blist"><li>Sections 02_05-02_06 (backpropagation mechanics)</li><li>Understanding of gradient descent and weight updates</li><li>Basic knowledge of RNNs (Section 02_17 preview okay)</li><li>Familiarity with chain rule</li></ul>
 <h2 class="sh1">Exploding Gradient Problem</h2>
 <h3 class="sh2">What Are Exploding Gradients</h3>
-<h3 class="sh3">Definition</h3>
-<p class="prose">Exploding Gradients: During backpropagation, gradients grow exponentially
-large, causing weight updates that destroy the model.
-
-Example:
-Epoch 10: gradient norm = 0.5 (normal)
-Epoch 11: gradient norm = 150.3 (warning)
-Epoch 12: gradient norm = 8432.7 (explosion!)
-Epoch 13: gradient norm = NaN (training dead)</p>
-<h3 class="sh3">Symptoms</h3>
-<p class="prose">- Loss suddenly jumps from 0.2 to 10^6
-- Weights become NaN or Inf
-- Model predictions all become same class
-- Training crashes with &quot;invalid value encountered&quot;
-- GPU memory usage spikes then crashes</p>
-<h3 class="sh3">One Bad Update Destroys Everything</h3>
-<p class="prose">The danger: Single exploding gradient update can erase all progress.
-
-Epoch 1-99: Model slowly improving, loss = 0.15
-Epoch 100: Exploding gradient, weights blown up
-Epoch 101: Loss = NaN, model completely broken
-
-All 99 epochs of training wasted in one bad update.</p>
+<h4 class="sh3">Definition</h4>
+<p class="prose">Exploding Gradients: During backpropagation, gradients grow exponentially large, causing weight updates that destroy the model.</p>
+<p class="prose">Example:</p>
+<p class="prose">Epoch 10: gradient norm = 0.5 (normal)</p>
+<p class="prose">Epoch 11: gradient norm = 150.3 (warning)</p>
+<p class="prose">Epoch 12: gradient norm = 8432.7 (explosion!)</p>
+<p class="prose">Epoch 13: gradient norm = NaN (training dead)</p>
+<h4 class="sh3">Symptoms</h4>
+<ul class="blist"><li>Loss suddenly jumps from 0.2 to 10^6</li><li>Weights become NaN or Inf</li><li>Model predictions all become same class</li><li>Training crashes with "invalid value encountered"</li><li>GPU memory usage spikes then crashes</li></ul>
+<h4 class="sh3">One Bad Update Destroys Everything</h4>
+<p class="prose">The danger: Single exploding gradient update can erase all progress.</p>
+<p class="prose">Epoch 1-99: Model slowly improving, loss = 0.15</p>
+<p class="prose">Epoch 100: Exploding gradient, weights blown up</p>
+<p class="prose">Epoch 101: Loss = NaN, model completely broken</p>
+<p class="prose">All 99 epochs of training wasted in one bad update.</p>
 <h3 class="sh2">Why Gradients Explode</h3>
-<h3 class="sh3">Repeated Multiplication Through Layers</h3>
-<p class="prose">Backpropagation uses chain rule:
-∂L/∂W₁ = ∂L/∂a_L · ∂a_L/∂a_{L-1} · ... · ∂a₂/∂a₁ · ∂a₁/∂W₁
-
-Gradients multiply across layers.
-
-If each ∂a_l/∂a_{l-1} &gt; 1 (e.g., = 1.1):
-Layer 10: gradient × 1.1^10 = 2.6x
-Layer 20: gradient × 1.1^20 = 6.7x
-Layer 50: gradient × 1.1^50 = 117x
-Layer 100: gradient × 1.1^100 = 13,781x (explosion!)</p>
-<h3 class="sh3">Jacobian Eigenvalues</h3>
-<p class="prose">Mathematical analysis:
-Gradient flow depends on Jacobian matrix eigenvalues.
-
-λ_max &gt; 1: Gradients grow exponentially (explode)
-λ_max &lt; 1: Gradients shrink exponentially (vanish)
-λ_max ≈ 1: Stable gradient flow (ideal)
-
-Deep networks often have λ_max &gt;&gt; 1 → explosion.</p>
-<h3 class="sh3">Example Calculation</h3>
-<p class="prose">Simple 3-layer network:
-z₁ = W₁·x
-z₂ = W₂·z₁
-z₃ = W₃·z₂
-
-Gradient at W₁:
-∂L/∂W₁ ∝ W₃ · W₂
-
-If W₂ = W₃ = 2.0 (poorly initialized):
-Gradient magnitude ∝ 2.0 × 2.0 = 4.0
-
-For 10 layers with W=2.0:
-Gradient magnitude ∝ 2^10 = 1024 (exploded!)</p>
+<h4 class="sh3">Repeated Multiplication Through Layers</h4>
+<p class="prose">Backpropagation uses chain rule:</p>
+<p class="prose">∂L/∂W₁ = ∂L/∂a_L · ∂a_L/∂a_{L-1} · ... · ∂a₂/∂a₁ · ∂a₁/∂W₁</p>
+<p class="prose">Gradients multiply across layers.</p>
+<p class="prose">If each ∂a_l/∂a_{l-1} &gt; 1 (e.g., = 1.1):</p>
+<p class="prose">Layer 10: gradient × 1.1^10 = 2.6x</p>
+<p class="prose">Layer 20: gradient × 1.1^20 = 6.7x</p>
+<p class="prose">Layer 50: gradient × 1.1^50 = 117x</p>
+<p class="prose">Layer 100: gradient × 1.1^100 = 13,781x (explosion!)</p>
+<h4 class="sh3">Jacobian Eigenvalues</h4>
+<p class="prose">Mathematical analysis:</p>
+<p class="prose">Gradient flow depends on Jacobian matrix eigenvalues.</p>
+<p class="prose">λ_max &gt; 1: Gradients grow exponentially (explode)</p>
+<p class="prose">λ_max &lt; 1: Gradients shrink exponentially (vanish)</p>
+<p class="prose">λ_max ≈ 1: Stable gradient flow (ideal)</p>
+<p class="prose">Deep networks often have λ_max &gt;&gt; 1 → explosion.</p>
+<h4 class="sh3">Example Calculation</h4>
+<p class="prose">Simple 3-layer network:</p>
+<p class="prose">z₁ = W₁·x</p>
+<p class="prose">z₂ = W₂·z₁</p>
+<p class="prose">z₃ = W₃·z₂</p>
+<p class="prose">Gradient at W₁:</p>
+<p class="prose">∂L/∂W₁ ∝ W₃ · W₂</p>
+<p class="prose">If W₂ = W₃ = 2.0 (poorly initialized):</p>
+<p class="prose">Gradient magnitude ∝ 2.0 × 2.0 = 4.0</p>
+<p class="prose">For 10 layers with W=2.0:</p>
+<p class="prose">Gradient magnitude ∝ 2^10 = 1024 (exploded!)</p>
 <h3 class="sh2">Rnns Especially Vulnerable</h3>
-<h3 class="sh3">Temporal Unrolling</h3>
-<p class="prose">RNN processes sequence of length T:
-h₁ = f(x₁, h₀)
-h₂ = f(x₂, h₁)
-...
-h_T = f(x_T, h_{T-1})
-
-Backpropagation through time (BPTT):
-Same weight matrix W multiplied T times!
-
-For T=100 timesteps, if λ_max(W) = 1.1:
-Gradient × 1.1^100 = 13,781x explosion</p>
-<h3 class="sh3">Why Lstms Help</h3>
-<p class="prose">LSTM gates provide:
-- Additive connections (not just multiplicative)
-- Gradient highways (direct paths)
-- Reduced multiplication depth
-
-But still not immune: very long sequences (T &gt; 1000) can still explode.</p>
-<h3 class="sh3">Sequence Length Tradeoff</h3>
-<p class="prose">Short sequences (T &lt; 50): Usually stable
-Medium sequences (T = 100-500): May need clipping
-Long sequences (T &gt; 1000): Clipping essential
-
-This is why many RNN papers limit sequence length.</p>
+<h4 class="sh3">Temporal Unrolling</h4>
+<p class="prose">RNN processes sequence of length T:</p>
+<p class="prose">h₁ = f(x₁, h₀)</p>
+<p class="prose">h₂ = f(x₂, h₁)</p>
+<p class="prose">...</p>
+<p class="prose">h_T = f(x_T, h_{T-1})</p>
+<p class="prose">Backpropagation through time (BPTT):</p>
+<p class="prose">Same weight matrix W multiplied T times!</p>
+<p class="prose">For T=100 timesteps, if λ_max(W) = 1.1:</p>
+<p class="prose">Gradient × 1.1^100 = 13,781x explosion</p>
+<h4 class="sh3">Why Lstms Help</h4>
+<p class="prose">LSTM gates provide:</p>
+<ul class="blist"><li>Additive connections (not just multiplicative)</li><li>Gradient highways (direct paths)</li><li>Reduced multiplication depth</li></ul>
+<p class="prose">But still not immune: very long sequences (T &gt; 1000) can still explode.</p>
+<h4 class="sh3">Sequence Length Tradeoff</h4>
+<p class="prose">Short sequences (T &lt; 50): Usually stable</p>
+<p class="prose">Medium sequences (T = 100-500): May need clipping</p>
+<p class="prose">Long sequences (T &gt; 1000): Clipping essential</p>
+<p class="prose">This is why many RNN papers limit sequence length.</p>
 <h2 class="sh1">Gradient Clipping Techniques</h2>
 <h3 class="sh2">Clipping By Value</h3>
-<h3 class="sh3">Algorithm</h3>
-<p class="prose">Clip each gradient element individually to [-threshold, threshold].
+<h4 class="sh3">Algorithm</h4>
+<p class="prose">Clip each gradient element individually to [-threshold, threshold].</p>
+<p class="prose">For each gradient element g:</p>
+<p class="prose">g_clipped = max(min(g, threshold), -threshold)</p>
+<p class="prose">Or equivalently:</p>
+<p class="prose">g_clipped = clip(g, -threshold, threshold)</p>
+<h4 class="sh3">Implementation</h4>
+<pre class="code" data-lang="python"><code>import numpy as np
 
-For each gradient element g:
-g_clipped = max(min(g, threshold), -threshold)
-
-Or equivalently:
-g_clipped = clip(g, -threshold, threshold)</p>
-<h3 class="sh3">Implementation</h3>
-<pre class="code"><code>def clip_gradients_by_value(gradients, threshold=5.0):
-    &quot;&quot;&quot;
+def clip_gradients_by_value(gradients, threshold=5.0):
+    """
     Clip each gradient element to [-threshold, threshold].
     
     Parameters:
@@ -134,44 +105,33 @@ g_clipped = clip(g, -threshold, threshold)</p>
     
     Returns:
     - clipped_gradients: dict with same structure
-    &quot;&quot;&quot;
+    """
     clipped = {}
     
     for name, grad in gradients.items():
         clipped[name] = np.clip(grad, -threshold, threshold)
     
-    return clipped</code></pre>
-<h3 class="sh3">Example</h3>
-<p class="prose">Original gradient: [0.5, 8.3, -2.1, 15.7, -0.3]
-Threshold: 5.0
-Clipped: [0.5, 5.0, -2.1, 5.0, -0.3]
-
-Elements &gt;5.0 set to 5.0
-Elements &lt;-5.0 set to -5.0
-Elements in [-5.0, 5.0] unchanged</p>
-<h3 class="sh3">Pros And Cons</h3>
-<p class="prose">Pros:
-- Simple to implement
-- Element-wise, no global computation
-- Fast
-
-Cons:
-- Changes gradient direction (can point different way)
-- Doesn&#x27;t preserve relative magnitudes
-- Less principled than norm clipping</p>
+    return clipped
+</code></pre>
+<h4 class="sh3">Example</h4>
+<p class="prose">Original gradient: [0.5, 8.3, -2.1, 15.7, -0.3]</p>
+<p class="prose">Threshold: 5.0</p>
+<p class="prose">Clipped: [0.5, 5.0, -2.1, 5.0, -0.3]</p>
+<p class="prose">Elements &gt;5.0 set to 5.0</p>
+<p class="prose">Elements &lt;-5.0 set to -5.0</p>
+<p class="prose">Elements in [-5.0, 5.0] unchanged</p>
+<h4 class="sh3">Pros and Cons</h4>
+<p class="prose">Pros:</p>
+<ul class="blist"><li>Simple to implement</li><li>Element-wise, no global computation</li><li>Fast</li></ul>
+<p class="prose">Cons:</p>
+<ul class="blist"><li>Changes gradient direction (can point different way)</li><li>Doesn't preserve relative magnitudes</li><li>Less principled than norm clipping</li></ul>
 <h3 class="sh2">Clipping By Norm</h3>
-<h3 class="sh3">Algorithm</h3>
-<p class="prose">Clip gradient vector to have maximum norm = threshold.
-Preserves direction, only scales magnitude.
-
-1. Compute gradient norm: ||g|| = √(Σ g²)
-2. If ||g|| &gt; threshold:
-   g_clipped = g · (threshold / ||g||)
-3. Else:
-   g_clipped = g (no change)</p>
-<h3 class="sh3">Implementation</h3>
-<pre class="code"><code>def clip_gradients_by_norm(gradients, max_norm=5.0):
-    &quot;&quot;&quot;
+<h4 class="sh3">Algorithm</h4>
+<p class="prose">Clip gradient vector to have maximum norm = threshold. Preserves direction, only scales magnitude.</p>
+<ol class="blist"><li>Compute gradient norm: ||g|| = √(Σ g²)</li><li>If ||g|| &gt; threshold: g_clipped = g · (threshold / ||g||)</li><li>Else: g_clipped = g (no change)</li></ol>
+<h4 class="sh3">Implementation</h4>
+<pre class="code" data-lang="python"><code>def clip_gradients_by_norm(gradients, max_norm=5.0):
+    """
     Clip gradient norm to max_norm while preserving direction.
     
     Parameters:
@@ -181,7 +141,7 @@ Preserves direction, only scales magnitude.
     Returns:
     - clipped_gradients: dict with same structure
     - actual_norm: gradient norm before clipping
-    &quot;&quot;&quot;
+    """
     # Compute total gradient norm across all parameters
     total_norm = 0.0
     for grad in gradients.values():
@@ -199,58 +159,46 @@ Preserves direction, only scales magnitude.
         return clipped, total_norm
     else:
         # No clipping needed
-        return gradients, total_norm</code></pre>
-<h3 class="sh3">Example</h3>
-<p class="prose">Gradient vector: g = [3.0, 4.0]
-Norm: ||g|| = √(3² + 4²) = 5.0
-Threshold: 2.0
-
-Clip coefficient: 2.0 / 5.0 = 0.4
-Clipped: g_clipped = [3.0, 4.0] × 0.4 = [1.2, 1.6]
-New norm: √(1.2² + 1.6²) = 2.0 ✓
-
-Direction preserved: [3, 4] and [1.2, 1.6] point same direction</p>
-<h3 class="sh3">Pros And Cons</h3>
-<p class="prose">Pros:
-- Preserves gradient direction (principled)
-- Maintains relative magnitudes between parameters
-- More stable optimization
-- Preferred in research
-
-Cons:
-- Requires computing global norm (more expensive)
-- Slightly more complex implementation</p>
-<h3 class="sh2">Which To Use</h3>
-<p class="prose">Recommendation: Gradient clipping by norm (almost always)
-
-Use norm clipping for:
-- RNNs, LSTMs, GRUs (essential)
-- Very deep networks (ResNet-100+)
-- Transformer models
-- Any research work (standard practice)
-
-Use value clipping only for:
-- Legacy codebases
-- When norm computation too expensive (rare)</p>
+        return gradients, total_norm
+</code></pre>
+<h4 class="sh3">Example</h4>
+<p class="prose">Gradient vector: g = [3.0, 4.0]</p>
+<p class="prose">Norm: ||g|| = √(3² + 4²) = 5.0</p>
+<p class="prose">Threshold: 2.0</p>
+<p class="prose">Clip coefficient: 2.0 / 5.0 = 0.4</p>
+<p class="prose">Clipped: g_clipped = [3.0, 4.0] × 0.4 = [1.2, 1.6]</p>
+<p class="prose">New norm: √(1.2² + 1.6²) = 2.0 ✓</p>
+<p class="prose">Direction preserved: [3, 4] and [1.2, 1.6] point same direction</p>
+<h4 class="sh3">Pros and Cons</h4>
+<p class="prose">Pros:</p>
+<ul class="blist"><li>Preserves gradient direction (principled)</li><li>Maintains relative magnitudes between parameters</li><li>More stable optimization</li><li>Preferred in research</li></ul>
+<p class="prose">Cons:</p>
+<ul class="blist"><li>Requires computing global norm (more expensive)</li><li>Slightly more complex implementation</li></ul>
+<h3 class="sh2">Which to Use</h3>
+<p class="prose">Recommendation: Gradient clipping by norm (almost always)</p>
+<p class="prose">Use norm clipping for:</p>
+<ul class="blist"><li>RNNs, LSTMs, GRUs (essential)</li><li>Very deep networks (ResNet-100+)</li><li>Transformer models</li><li>Any research work (standard practice)</li></ul>
+<p class="prose">Use value clipping only for:</p>
+<ul class="blist"><li>Legacy codebases</li><li>When norm computation too expensive (rare)</li></ul>
 <h2 class="sh1">Implementation</h2>
 <h3 class="sh2">Gradient Clipper Class</h3>
-<pre class="code"><code>import numpy as np
+<pre class="code" data-lang="python"><code>import numpy as np
 
 class GradientClipper:
-    &quot;&quot;&quot;
+    """
     Gradient clipping utility.
     
     Supports both value-based and norm-based clipping.
     Tracks gradient statistics for monitoring.
-    &quot;&quot;&quot;
+    """
     
-    def __init__(self, method=&#x27;norm&#x27;, threshold=5.0):
-        &quot;&quot;&quot;
+    def __init__(self, method='norm', threshold=5.0):
+        """
         Parameters:
-        - method: &#x27;norm&#x27; or &#x27;value&#x27;
+        - method: 'norm' or 'value'
         - threshold: clipping threshold
-        &quot;&quot;&quot;
-        assert method in [&#x27;norm&#x27;, &#x27;value&#x27;], &quot;method must be &#x27;norm&#x27; or &#x27;value&#x27;&quot;
+        """
+        assert method in ['norm', 'value'], "method must be 'norm' or 'value'"
         self.method = method
         self.threshold = threshold
         
@@ -260,7 +208,7 @@ class GradientClipper:
         self.total_count = 0
     
     def clip(self, gradients):
-        &quot;&quot;&quot;
+        """
         Clip gradients according to specified method.
         
         Parameters:
@@ -269,16 +217,16 @@ class GradientClipper:
         Returns:
         - clipped_gradients: dict with same structure
         - stats: dict with clipping statistics
-        &quot;&quot;&quot;
+        """
         self.total_count += 1
         
-        if self.method == &#x27;norm&#x27;:
+        if self.method == 'norm':
             return self._clip_by_norm(gradients)
-        else:  # method == &#x27;value&#x27;
+        else:  # method == 'value'
             return self._clip_by_value(gradients)
     
     def _clip_by_norm(self, gradients):
-        &quot;&quot;&quot;Clip by global gradient norm&quot;&quot;&quot;
+        """Clip by global gradient norm"""
         # Compute total norm
         total_norm = 0.0
         for grad in gradients.values():
@@ -299,23 +247,23 @@ class GradientClipper:
                 clipped[name] = grad * clip_coeff
             
             stats = {
-                &#x27;norm_before&#x27;: total_norm,
-                &#x27;norm_after&#x27;: self.threshold,
-                &#x27;clipped&#x27;: True,
-                &#x27;clip_coeff&#x27;: clip_coeff
+                'norm_before': total_norm,
+                'norm_after': self.threshold,
+                'clipped': True,
+                'clip_coeff': clip_coeff
             }
             return clipped, stats
         else:
             stats = {
-                &#x27;norm_before&#x27;: total_norm,
-                &#x27;norm_after&#x27;: total_norm,
-                &#x27;clipped&#x27;: False,
-                &#x27;clip_coeff&#x27;: 1.0
+                'norm_before': total_norm,
+                'norm_after': total_norm,
+                'clipped': False,
+                'clip_coeff': 1.0
             }
             return gradients, stats
     
     def _clip_by_value(self, gradients):
-        &quot;&quot;&quot;Clip each element to [-threshold, threshold]&quot;&quot;&quot;
+        """Clip each element to [-threshold, threshold]"""
         # Compute norm for tracking (even though we clip by value)
         total_norm = 0.0
         for grad in gradients.values():
@@ -337,30 +285,31 @@ class GradientClipper:
             self.clip_count += 1
         
         stats = {
-            &#x27;norm_before&#x27;: total_norm,
-            &#x27;clipped&#x27;: was_clipped
+            'norm_before': total_norm,
+            'clipped': was_clipped
         }
         return clipped, stats
     
     def get_statistics(self):
-        &quot;&quot;&quot;Get clipping statistics&quot;&quot;&quot;
+        """Get clipping statistics"""
         if len(self.gradient_norms) == 0:
             return {}
         
         return {
-            &#x27;mean_norm&#x27;: np.mean(self.gradient_norms[-100:]),  # Last 100 steps
-            &#x27;max_norm&#x27;: np.max(self.gradient_norms[-100:]),
-            &#x27;clip_rate&#x27;: self.clip_count / max(self.total_count, 1),
-            &#x27;total_clips&#x27;: self.clip_count
+            'mean_norm': np.mean(self.gradient_norms[-100:]),  # Last 100 steps
+            'max_norm': np.max(self.gradient_norms[-100:]),
+            'clip_rate': self.clip_count / max(self.total_count, 1),
+            'total_clips': self.clip_count
         }
     
     def __repr__(self):
-        return f&quot;GradientClipper(method=&#x27;{self.method}&#x27;, threshold={self.threshold})&quot;</code></pre>
+        return f"GradientClipper(method='{self.method}', threshold={self.threshold})"
+</code></pre>
 <h3 class="sh2">Training Loop Integration</h3>
-<p class="prose"># Initialize network, optimizer, and gradient clipper
+<pre class="code" data-lang="python"><code># Initialize network, optimizer, and gradient clipper
 network = RNN(input_size=100, hidden_size=256, output_size=10)
 optimizer = Adam(learning_rate=0.001)
-clipper = GradientClipper(method=&#x27;norm&#x27;, threshold=5.0)
+clipper = GradientClipper(method='norm', threshold=5.0)
 
 # Training loop
 for epoch in range(num_epochs):
@@ -382,21 +331,22 @@ for epoch in range(num_epochs):
         optimizer.step(params, grads_clipped)
         
         # Log clipping statistics
-        if clip_stats[&#x27;clipped&#x27;]:
-            print(f&quot;Gradient clipped: norm {clip_stats[&#x27;norm_before&#x27;]:.2f} &quot;
-                  f&quot;→ {clip_stats[&#x27;norm_after&#x27;]:.2f}&quot;)
+        if clip_stats['clipped']:
+            print(f"Gradient clipped: norm {clip_stats['norm_before']:.2f} "
+                  f"→ {clip_stats['norm_after']:.2f}")
     
     # Epoch-level statistics
     stats = clipper.get_statistics()
-    print(f&quot;Epoch {epoch}: mean_norm={stats[&#x27;mean_norm&#x27;]:.2f}, &quot;
-          f&quot;clip_rate={stats[&#x27;clip_rate&#x27;]:.2%}&quot;)</p>
+    print(f"Epoch {epoch}: mean_norm={stats['mean_norm']:.2f}, "
+          f"clip_rate={stats['clip_rate']:.2%}")
+</code></pre>
 <h3 class="sh2">Pytorch Style Implementation</h3>
-<pre class="code"><code># PyTorch-style gradient clipping (for reference)
+<pre class="code" data-lang="python"><code># PyTorch-style gradient clipping (for reference)
 def clip_grad_norm_(parameters, max_norm, norm_type=2.0):
-    &quot;&quot;&quot;
+    """
     Clip gradient norm of iterable of parameters.
     (Similar to torch.nn.utils.clip_grad_norm_)
-    &quot;&quot;&quot;
+    """
     if isinstance(parameters, dict):
         parameters = parameters.values()
     
@@ -415,80 +365,47 @@ def clip_grad_norm_(parameters, max_norm, norm_type=2.0):
             if p is not None:
                 p *= clip_coeff
     
-    return total_norm</code></pre>
+    return total_norm
+</code></pre>
 <h2 class="sh1">Tuning Threshold</h2>
 <h3 class="sh2">Choosing Threshold</h3>
-<h3 class="sh3">Typical Values</h3>
-<p class="prose">Common thresholds:
-- RNNs: 1.0 to 5.0
-- LSTMs: 5.0 to 10.0
-- Transformers: 1.0 to 2.0
-- Very deep CNNs: 10.0 to 50.0
-
-Most common: 5.0 (works for 80% of cases)</p>
-<h3 class="sh3">Too Small Threshold</h3>
-<p class="prose">threshold &lt; 0.5:
-- Over-clipping: gradients clipped almost every step
-- Training very slow (tiny effective learning rate)
-- May not converge
-
-Signs:
-- Clip rate &gt;90%
-- Training loss decreases very slowly
-- Model underfits</p>
-<h3 class="sh3">Too Large Threshold</h3>
-<p class="prose">threshold &gt; 100:
-- Under-clipping: doesn&#x27;t prevent explosions
-- Still see NaN or Inf during training
-- Training crashes
-
-Signs:
-- Clip rate &lt;1%
-- Occasional loss spikes
-- Gradients still exploding</p>
-<h3 class="sh3">Optimal Threshold</h3>
-<p class="prose">Good threshold:
-- Clip rate: 5-20% (occasionally clips, not always)
-- Training stable (no NaN/Inf)
-- Loss decreases smoothly
-- Converges reasonably fast</p>
+<h4 class="sh3">Typical Values</h4>
+<p class="prose">Common thresholds:</p>
+<ul class="blist"><li>RNNs: 1.0 to 5.0</li><li>LSTMs: 5.0 to 10.0</li><li>Transformers: 1.0 to 2.0</li><li>Very deep CNNs: 10.0 to 50.0</li></ul>
+<p class="prose">Most common: 5.0 (works for 80% of cases)</p>
+<h4 class="sh3">Too Small Threshold</h4>
+<p class="prose">threshold &lt; 0.5:</p>
+<ul class="blist"><li>Over-clipping: gradients clipped almost every step</li><li>Training very slow (tiny effective learning rate)</li><li>May not converge</li></ul>
+<p class="prose">Signs:</p>
+<ul class="blist"><li>Clip rate &gt;90%</li><li>Training loss decreases very slowly</li><li>Model underfits</li></ul>
+<h4 class="sh3">Too Large Threshold</h4>
+<p class="prose">threshold &gt; 100:</p>
+<ul class="blist"><li>Under-clipping: doesn't prevent explosions</li><li>Still see NaN or Inf during training</li><li>Training crashes</li></ul>
+<p class="prose">Signs:</p>
+<ul class="blist"><li>Clip rate &lt;1%</li><li>Occasional loss spikes</li><li>Gradients still exploding</li></ul>
+<h4 class="sh3">Optimal Threshold</h4>
+<p class="prose">Good threshold:</p>
+<ul class="blist"><li>Clip rate: 5-20% (occasionally clips, not always)</li><li>Training stable (no NaN/Inf)</li><li>Loss decreases smoothly</li><li>Converges reasonably fast</li></ul>
 <h3 class="sh2">Systematic Tuning</h3>
-<h3 class="sh3">Strategy</h3>
-<p class="prose">1. Start with threshold = 5.0 (default)
-
-2. Train for 10 epochs, monitor:
-   - Gradient norms
-   - Clip rate
-   - Training stability
-
-3. If clip rate &gt; 50%:
-   - Threshold too small
-   - Increase to 10.0
-
-4. If clip rate &lt; 1% and seeing explosions:
-   - Threshold too large
-   - Decrease to 2.0
-
-5. Fine-tune around optimal value</p>
-<h3 class="sh3">Monitoring Dashboard</h3>
-<p class="prose">Track during training:
-- Gradient norm (mean, max, 95th percentile)
-- Clip rate (% of steps where clipping applied)
-- Loss curve (should be smooth)
-- Weight magnitudes (should stay bounded)
-
-Visualization:
+<h4 class="sh3">Strategy</h4>
+<ol class="blist"><li>Start with threshold = 5.0 (default)</li></ol>
+<ol class="blist"><li>Train for 10 epochs, monitor:<ul class="blist"><li>Gradient norms</li><li>Clip rate</li><li>Training stability</li></ul></li></ol>
+<ol class="blist"><li>If clip rate &gt; 50%:<ul class="blist"><li>Threshold too small</li><li>Increase to 10.0</li></ul></li></ol>
+<ol class="blist"><li>If clip rate &lt; 1% and seeing explosions:<ul class="blist"><li>Threshold too large</li><li>Decrease to 2.0</li></ul></li></ol>
+<ol class="blist"><li>Fine-tune around optimal value</li></ol>
+<h4 class="sh3">Monitoring Dashboard</h4>
+<p class="prose">Track during training:</p>
+<ul class="blist"><li>Gradient norm (mean, max, 95th percentile)</li><li>Clip rate (% of steps where clipping applied)</li><li>Loss curve (should be smooth)</li><li>Weight magnitudes (should stay bounded)</li></ul>
+<pre class="code" data-lang="text"><code>Visualization:
 Plot gradient norm over time with threshold line
-→ Should see occasional spikes clipped to threshold</p>
+→ Should see occasional spikes clipped to threshold
+</code></pre>
 <h3 class="sh2">Adaptive Clipping</h3>
-<h3 class="sh3">Idea</h3>
-<p class="prose">Instead of fixed threshold, adapt based on gradient statistics.
-
+<dl class="fields"><div><dt>Idea</dt><dd>Instead of fixed threshold, adapt based on gradient statistics.
 threshold_t = percentile(gradient_norms[-100], 95)
-
-Use 95th percentile of recent gradient norms as threshold.</p>
-<h3 class="sh3">Implementation</h3>
-<pre class="code"><code>class AdaptiveGradientClipper:
+Use 95th percentile of recent gradient norms as threshold.</dd></div></dl>
+<h4 class="sh3">Implementation</h4>
+<pre class="code" data-lang="python"><code>class AdaptiveGradientClipper:
     def __init__(self, percentile=95, window=100):
         self.percentile = percentile
         self.window = window
@@ -518,30 +435,24 @@ Use 95th percentile of recent gradient norms as threshold.</p>
                       for name, grad in gradients.items()}
             return clipped
         else:
-            return gradients</code></pre>
+            return gradients
+</code></pre>
 <h2 class="sh1">Mixed Precision Considerations</h2>
 <h3 class="sh2">Fp16 Gradient Underflow</h3>
-<h3 class="sh3">Problem</h3>
-<p class="prose">FP16 (half precision) has limited range:
-- Min value: ~6e-8
-- Max value: ~65,000
-
-Gradients can underflow (become 0) or overflow (become Inf)</p>
-<h3 class="sh3">Gradient Scaling</h3>
-<p class="prose">Solution: Loss scaling
-
-1. Scale loss by large factor (e.g., 1024)
-   loss_scaled = loss * 1024
-
-2. Backpropagate scaled loss
+<h4 class="sh3">Problem</h4>
+<p class="prose">FP16 (half precision) has limited range:</p>
+<ul class="blist"><li>Min value: ~6e-8</li><li>Max value: ~65,000</li></ul>
+<p class="prose">Gradients can underflow (become 0) or overflow (become Inf)</p>
+<h4 class="sh3">Gradient Scaling</h4>
+<p class="prose">Solution: Loss scaling</p>
+<ol class="blist"><li>Scale loss by large factor (e.g., 1024) loss_scaled = loss * 1024</li></ol>
+<pre class="code" data-lang="text"><code>2. Backpropagate scaled loss
    → Gradients also scaled by 1024
-
-3. Unscale gradients before clipping
-   gradients = gradients / 1024
-
-4. Then clip and update</p>
-<h3 class="sh3">Implementation</h3>
-<pre class="code"><code># Mixed precision training with gradient scaling
+</code></pre>
+<ol class="blist"><li>Unscale gradients before clipping gradients = gradients / 1024</li></ol>
+<ol class="blist"><li>Then clip and update</li></ol>
+<h4 class="sh3">Implementation</h4>
+<pre class="code" data-lang="python"><code># Mixed precision training with gradient scaling
 loss_scale = 1024.0
 
 # Forward (FP16)
@@ -561,67 +472,53 @@ for name in grads:
 grads_clipped, _ = clipper.clip(grads)
 
 # Update
-optimizer.step(params, grads_clipped)</code></pre>
+optimizer.step(params, grads_clipped)
+</code></pre>
 <h3 class="sh2">Numerical Stability Techniques</h3>
-<h3 class="sh3">Log Sum Exp Trick</h3>
-<p class="prose">Problem: Softmax can overflow
-exp(1000) = Inf
-
-Solution: Log-sum-exp trick
-
-# Unstable
-softmax = exp(x) / sum(exp(x))
-
-# Stable
-x_shifted = x - max(x)
-softmax = exp(x_shifted) / sum(exp(x_shifted))</p>
-<h3 class="sh3">Avoid Division By Zero</h3>
-<p class="prose">Always add epsilon to denominators:
-
-# Unstable
-normalized = x / std
-
-# Stable
-normalized = x / (std + 1e-8)
-
-Common in:
-- Normalization (BatchNorm, LayerNorm)
-- Gradient clipping (norm computation)</p>
-<h3 class="sh3">Use Log Space</h3>
-<p class="prose">For probabilities, work in log space:
-
-# Unstable (probabilities can underflow)
-p = p1 * p2 * p3 * ... * p1000
-
-# Stable (log probabilities)
+<h4 class="sh3">Log Sum Exp Trick</h4>
+<p class="prose">Problem: Softmax can overflow</p>
+<p class="prose">exp(1000) = Inf</p>
+<p class="prose">Solution: Log-sum-exp trick</p>
+<p class="prose"># Unstable</p>
+<p class="prose">softmax = exp(x) / sum(exp(x))</p>
+<p class="prose"># Stable</p>
+<p class="prose">x_shifted = x - max(x)</p>
+<p class="prose">softmax = exp(x_shifted) / sum(exp(x_shifted))</p>
+<h4 class="sh3">Avoid Division By Zero</h4>
+<p class="prose">Always add epsilon to denominators:</p>
+<p class="prose"># Unstable</p>
+<p class="prose">normalized = x / std</p>
+<p class="prose"># Stable</p>
+<p class="prose">normalized = x / (std + 1e-8)</p>
+<p class="prose">Common in:</p>
+<ul class="blist"><li>Normalization (BatchNorm, LayerNorm)</li><li>Gradient clipping (norm computation)</li></ul>
+<h4 class="sh3">Use Log Space</h4>
+<p class="prose">For probabilities, work in log space:</p>
+<p class="prose"># Unstable (probabilities can underflow)</p>
+<p class="prose">p = p1 * p2 * p3 * ... * p1000</p>
+<pre class="code" data-lang="text"><code># Stable (log probabilities)
 log_p = log(p1) + log(p2) + ... + log(p1000)
-p = exp(log_p)  # Only exponentiate at end</p>
-<h2 class="sh1">When To Use</h2>
-<h3 class="sh2">Always Use For</h3>
+p = exp(log_p)  # Only exponentiate at end
+</code></pre>
+<h2 class="sh1">When to Use</h2>
+<h3 class="sh2">Always Use for</h3>
 <ul class="blist"><li>RNNs, LSTMs, GRUs (absolutely essential)</li><li>Transformers on long sequences (&gt;512 tokens)</li><li>Any network with recurrent connections</li><li>Training on very long sequences (text, audio, video)</li><li>Reinforcement learning (policy gradients unstable)</li></ul>
-<h3 class="sh2">Sometimes Use For</h3>
+<h3 class="sh2">Sometimes Use for</h3>
 <ul class="blist"><li>Very deep CNNs (ResNet-152, DenseNet-264)</li><li>GANs (generator/discriminator can destabilize)</li><li>Training with very high learning rates</li><li>When batch size is small (&lt;8)</li></ul>
-<h3 class="sh2">Rarely Needed For</h3>
+<h3 class="sh2">Rarely Needed for</h3>
 <ul class="blist"><li>Shallow networks (&lt;10 layers)</li><li>Standard CNNs (ResNet-50, VGG)</li><li>Well-conditioned problems with good initialization</li><li>When using Adam/RMSprop with default settings</li></ul>
 <h3 class="sh2">Decision Framework</h3>
-<p class="prose">Use gradient clipping if:
-- Network has recurrent connections → YES (always)
-- Network &gt;50 layers deep → MAYBE (monitor gradient norms)
-- Training unstable (loss spikes) → YES
-- Getting NaN/Inf during training → YES
-- Gradients norms &gt;100 → YES
-
-Don&#x27;t use gradient clipping if:
-- Training stable and converging → NO (unnecessary overhead)
-- Gradients already well-behaved → NO
-- Using techniques that provide stability (BatchNorm, skip connections) → MAYBE</p>
+<p class="prose">Use gradient clipping if:</p>
+<ul class="blist"><li>Network has recurrent connections → YES (always)</li><li>Network &gt;50 layers deep → MAYBE (monitor gradient norms)</li><li>Training unstable (loss spikes) → YES</li><li>Getting NaN/Inf during training → YES</li><li>Gradients norms &gt;100 → YES</li></ul>
+<p class="prose">Don't use gradient clipping if:</p>
+<ul class="blist"><li>Training stable and converging → NO (unnecessary overhead)</li><li>Gradients already well-behaved → NO</li><li>Using techniques that provide stability (BatchNorm, skip connections) → MAYBE</li></ul>
 <h2 class="sh1">Debugging Instabilities</h2>
 <h3 class="sh2">Diagnostic Tools</h3>
-<h3 class="sh3">Gradient Norm Monitoring</h3>
-<pre class="code"><code>def monitor_gradients(network, train_loader, num_batches=10):
-    &quot;&quot;&quot;
+<h4 class="sh3">Gradient Norm Monitoring</h4>
+<pre class="code" data-lang="python"><code>def monitor_gradients(network, train_loader, num_batches=10):
+    """
     Monitor gradient statistics over several batches.
-    &quot;&quot;&quot;
+    """
     gradient_norms = []
     
     for i, (X, y) in enumerate(train_loader):
@@ -640,137 +537,105 @@ Don&#x27;t use gradient clipping if:
         
         gradient_norms.append(total_norm)
     
-    print(f&quot;Gradient norms:&quot;)
-    print(f&quot;  Mean: {np.mean(gradient_norms):.4f}&quot;)
-    print(f&quot;  Std:  {np.std(gradient_norms):.4f}&quot;)
-    print(f&quot;  Max:  {np.max(gradient_norms):.4f}&quot;)
-    print(f&quot;  Min:  {np.min(gradient_norms):.4f}&quot;)
+    print(f"Gradient norms:")
+    print(f"  Mean: {np.mean(gradient_norms):.4f}")
+    print(f"  Std:  {np.std(gradient_norms):.4f}")
+    print(f"  Max:  {np.max(gradient_norms):.4f}")
+    print(f"  Min:  {np.min(gradient_norms):.4f}")
     
-    return gradient_norms</code></pre>
-<h3 class="sh3">Weight Statistics</h3>
-<pre class="code"><code>def check_weights(network):
-    &quot;&quot;&quot;
+    return gradient_norms
+</code></pre>
+<h4 class="sh3">Weight Statistics</h4>
+<pre class="code" data-lang="python"><code>def check_weights(network):
+    """
     Check for NaN/Inf in weights.
-    &quot;&quot;&quot;
+    """
     params = network.get_parameters()
     
     for name, param in params.items():
         if np.any(np.isnan(param)):
-            print(f&quot;⚠️  NaN detected in {name}&quot;)
+            print(f"⚠️  NaN detected in {name}")
         if np.any(np.isinf(param)):
-            print(f&quot;⚠️  Inf detected in {name}&quot;)
+            print(f"⚠️  Inf detected in {name}")
         
-        print(f&quot;{name}: mean={np.mean(param):.4f}, &quot;
-              f&quot;std={np.std(param):.4f}, &quot;
-              f&quot;max={np.max(np.abs(param)):.4f}&quot;)</code></pre>
-<h3 class="sh3">Loss Curve Analysis</h3>
-<pre class="code"><code>def diagnose_loss_curve(losses):
-    &quot;&quot;&quot;
+        print(f"{name}: mean={np.mean(param):.4f}, "
+              f"std={np.std(param):.4f}, "
+              f"max={np.max(np.abs(param)):.4f}")
+</code></pre>
+<h4 class="sh3">Loss Curve Analysis</h4>
+<pre class="code" data-lang="python"><code>def diagnose_loss_curve(losses):
+    """
     Analyze loss curve for instabilities.
-    &quot;&quot;&quot;
+    """
     # Check for sudden spikes
     diff = np.diff(losses)
     spikes = np.where(diff &gt; 1.0)[0]
     
     if len(spikes) &gt; 0:
-        print(f&quot;⚠️  {len(spikes)} loss spikes detected&quot;)
-        print(f&quot;   First spike at iteration {spikes[0]}&quot;)
+        print(f"⚠️  {len(spikes)} loss spikes detected")
+        print(f"   First spike at iteration {spikes[0]}")
     
     # Check for NaN
     if np.any(np.isnan(losses)):
         first_nan = np.where(np.isnan(losses))[0][0]
-        print(f&quot;⚠️  NaN loss at iteration {first_nan}&quot;)
+        print(f"⚠️  NaN loss at iteration {first_nan}")
     
     # Check for divergence
     if losses[-1] &gt; 10 * losses[0]:
-        print(f&quot;⚠️  Loss diverging: {losses[0]:.4f} → {losses[-1]:.4f}&quot;)</code></pre>
-<h3 class="sh2">Common Issues And Fixes</h3>
-<h3 class="sh3">Issue 1 Gradients Nan</h3>
-<p class="prose">Symptom: Gradients become NaN
-
-Causes:
-- Division by zero in loss function
-- Log of negative number
-- Numerical overflow in softmax
-
-Fixes:
-- Add epsilon to denominators
-- Use log-sum-exp trick
-- Clip gradients
-- Reduce learning rate</p>
-<h3 class="sh3">Issue 2 Loss Suddenly Spikes</h3>
-<p class="prose">Symptom: Loss jumps from 0.2 to 10.0
-
-Causes:
-- Single bad gradient update
-- Learning rate too high
-- No gradient clipping
-
-Fixes:
-- Add gradient clipping (threshold=5.0)
-- Reduce learning rate by 10x
-- Use learning rate warmup</p>
-<h3 class="sh3">Issue 3 Gradients All Zero</h3>
-<p class="prose">Symptom: Gradients are all 0 (vanishing)
-
-Causes:
-- Dead ReLU neurons (all inputs negative)
-- Poor initialization
-- Network too deep
-
-Fixes:
-- Use Leaky ReLU or ELU
-- Better initialization (He/Xavier)
-- Add skip connections
-- Use BatchNorm</p>
-<h3 class="sh3">Issue 4 Training Very Slow</h3>
-<p class="prose">Symptom: Loss decreases extremely slowly
-
-Causes:
-- Clipping threshold too small
-- Learning rate too small
-- Over-regularization
-
-Fixes:
-- Increase clipping threshold
-- Increase learning rate
-- Reduce regularization (L2, dropout)</p>
+        print(f"⚠️  Loss diverging: {losses[0]:.4f} → {losses[-1]:.4f}")
+</code></pre>
+<h3 class="sh2">Common Issues and Fixes</h3>
+<h4 class="sh3">Issue 1 Gradients Nan</h4>
+<p class="prose">Symptom: Gradients become NaN</p>
+<p class="prose">Causes:</p>
+<ul class="blist"><li>Division by zero in loss function</li><li>Log of negative number</li><li>Numerical overflow in softmax</li></ul>
+<p class="prose">Fixes:</p>
+<ul class="blist"><li>Add epsilon to denominators</li><li>Use log-sum-exp trick</li><li>Clip gradients</li><li>Reduce learning rate</li></ul>
+<h4 class="sh3">Issue 2 Loss Suddenly Spikes</h4>
+<p class="prose">Symptom: Loss jumps from 0.2 to 10.0</p>
+<p class="prose">Causes:</p>
+<ul class="blist"><li>Single bad gradient update</li><li>Learning rate too high</li><li>No gradient clipping</li></ul>
+<p class="prose">Fixes:</p>
+<ul class="blist"><li>Add gradient clipping (threshold=5.0)</li><li>Reduce learning rate by 10x</li><li>Use learning rate warmup</li></ul>
+<h4 class="sh3">Issue 3 Gradients All Zero</h4>
+<p class="prose">Symptom: Gradients are all 0 (vanishing)</p>
+<p class="prose">Causes:</p>
+<ul class="blist"><li>Dead ReLU neurons (all inputs negative)</li><li>Poor initialization</li><li>Network too deep</li></ul>
+<p class="prose">Fixes:</p>
+<ul class="blist"><li>Use Leaky ReLU or ELU</li><li>Better initialization (He/Xavier)</li><li>Add skip connections</li><li>Use BatchNorm</li></ul>
+<h4 class="sh3">Issue 4 Training Very Slow</h4>
+<p class="prose">Symptom: Loss decreases extremely slowly</p>
+<p class="prose">Causes:</p>
+<ul class="blist"><li>Clipping threshold too small</li><li>Learning rate too small</li><li>Over-regularization</li></ul>
+<p class="prose">Fixes:</p>
+<ul class="blist"><li>Increase clipping threshold</li><li>Increase learning rate</li><li>Reduce regularization (L2, dropout)</li></ul>
 <h2 class="sh1">Security Implications</h2>
 <h3 class="sh2">Adversarial Inputs Can Trigger Explosion</h3>
-<h3 class="sh3">Observation</h3>
-<p class="prose">Attacker can craft inputs that cause gradient explosion.
-
-Attack:
-1. Analyze model gradients for input x
-2. Find input x&#x27; that maximizes ||∇L(x&#x27;)||
-3. Submit x&#x27; during training (poisoning attack)
-4. Gradient explosion → training destabilizes</p>
-<h3 class="sh3">Defense</h3>
-<p class="prose">Gradient clipping protects against this:
-- Even if adversary triggers large gradients
-- Clipping bounds the damage
-- Training remains stable</p>
+<h4 class="sh3">Observation</h4>
+<p class="prose">Attacker can craft inputs that cause gradient explosion.</p>
+<p class="prose">Attack:</p>
+<ol class="blist"><li>Analyze model gradients for input x</li><li>Find input x' that maximizes ||∇L(x')||</li><li>Submit x' during training (poisoning attack)</li><li>Gradient explosion → training destabilizes</li></ol>
+<h4 class="sh3">Defense</h4>
+<p class="prose">Gradient clipping protects against this:</p>
+<ul class="blist"><li>Even if adversary triggers large gradients</li><li>Clipping bounds the damage</li><li>Training remains stable</li></ul>
 <h3 class="sh2">Clipping Affects Model Extraction</h3>
-<h3 class="sh3">Observation</h3>
-<p class="prose">Model extraction via gradients becomes harder with clipping.
-
-Without clipping:
-- Attacker queries model, observes gradient magnitudes
-- Large gradients reveal model structure
-
-With clipping:
-- All large gradients clipped to same value
-- Information about model structure obscured</p>
-<h3 class="sh3">Note</h3>
-<p class="prose">This is a minor security benefit, not primary defense.
-Don&#x27;t use clipping as model extraction defense.</p>
-<h2 class="sh1">Key Takeaways</h2>
-<h3 class="sh2">Critical Concepts</h3>
+<h4 class="sh3">Observation</h4>
+<p class="prose">Model extraction via gradients becomes harder with clipping.</p>
+<p class="prose">Without clipping:</p>
+<ul class="blist"><li>Attacker queries model, observes gradient magnitudes</li><li>Large gradients reveal model structure</li></ul>
+<p class="prose">With clipping:</p>
+<ul class="blist"><li>All large gradients clipped to same value</li><li>Information about model structure obscured</li></ul>
+<h4 class="sh3">Note</h4>
+<p class="prose">This is a minor security benefit, not primary defense.</p>
+<p class="prose">Don't use clipping as model extraction defense.</p>
+<h2 class="sh1">Section summary</h2>
+<h3 class="sh2">Key takeaways</h3>
+<div class="group">Critical concepts</div>
 <ul class="blist"><li>Exploding gradients: repeated multiplication across layers → exponential growth, causes NaN/Inf</li><li>Clip by norm (not value): preserves gradient direction, scales magnitude to threshold</li><li>RNNs always need clipping: BPTT multiplies same weights T times, always explodes on long sequences</li><li>Threshold = 5.0 standard: works 80% of time, tune based on clip rate (target 5-20%)</li><li>Monitor gradient norms: track mean/max, watch for spikes, adjust threshold if needed</li><li>One bad update destroys model: single exploding gradient can erase days of training</li></ul>
-<h3 class="sh2">Actionable Steps</h3>
+<div class="group">Actionable steps</div>
 <ul class="blist"><li>Always clip for RNNs: use norm clipping with threshold=5.0, non-negotiable for recurrent networks</li><li>Monitor clip rate: should be 5-20%, if &gt;50% threshold too small, if &lt;1% may be too large</li><li>Add epsilon everywhere: denominators, sqrt, log to prevent division by zero and NaN</li><li>Use log-sum-exp for softmax: prevents overflow in exp(large_number)</li><li>Check for NaN after each epoch: weights, gradients, loss - catch explosions early</li><li>Scale loss in FP16: multiply by 1024, unscale gradients before clipping</li></ul>
-<h3 class="sh2">Security Principles</h3>
+<div class="group">Security principles</div>
 <ul class="blist"><li>Gradient clipping = stability defense: prevents adversarial inputs from destabilizing training</li><li>Bounds damage from poisoning: even if attacker triggers large gradients, clipping limits impact</li><li>Minor extraction defense: clipping obscures gradient magnitude information</li><li>Not a primary security tool: use for stability, security benefit is secondary</li></ul>
-<h3 class="sh2">Debugging Checklist</h3>
+<div class="group">Debugging checklist</div>
 <ul class="blist"><li>Loss suddenly NaN: forgot gradient clipping on RNN, add clipper with threshold=5.0</li><li>Loss spikes occasionally: threshold too large or learning rate too high, reduce both</li><li>Training very slow: clipping too aggressive (&gt;90% clip rate), increase threshold</li><li>Gradients all zero: vanishing gradients (opposite problem), use skip connections or better init</li><li>Works on short sequences, fails on long: increase clipping threshold or reduce sequence length</li></ul>
 </article>

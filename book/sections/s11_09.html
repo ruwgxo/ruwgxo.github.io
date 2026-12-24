@@ -1,366 +1,87 @@
 <article>
 <header class="sec-header">
-<div class="badge">Chapter 11 · Section 9 · ~6 pages</div>
+<div class="badge">Chapter 11 · Section 9</div>
 <h1>False Positive Management: Threshold Calibration and Alert Fatigue Prevention</h1>
+<div class="tags"><span class="tag">false-positive-management</span><span class="tag">threshold-calibration</span><span class="tag">alert-fatigue</span><span class="tag">roc-curve</span><span class="tag">exception-management</span><span class="tag">baselining</span><span class="tag">fpr-tracking</span><span class="tag">dac-queue</span><span class="tag">track-3</span><span class="tag">track-6</span><span class="tag">track-7</span><span class="tag">chapter-11</span><span class="tag">part-3</span></div>
 </header>
-<div class="box objectives"><div class="box-label">By the end of this section</div><ul>
-<li>Name the three primary sources of false positives in AI gateway detection and give a concrete example from each gateway track</li><li>Describe the alert fatigue death spiral in sequence and identify the two intervention points where it can be broken</li><li>Apply ROC curve analysis to select a calibrated operating point for a detection threshold, given a precision-recall tradeoff requirement</li><li>Set per-rule FPR targets for the seven gateway tracks, explaining the rationale for differential targets across tracks</li><li>Implement a structured exception list that suppresses known-good traffic sources without disabling the underlying detection rule</li><li>Design a per-user baseline model that flags deviation from entity-specific normal behaviour rather than absolute threshold violation</li><li>Describe the false positive review queue SLA and explain how analyst dispositions feed back into rule improvement</li></ul></div>
-<h2 class="sh1">Section Overview</h2>
-<h3 class="sh2">One Line Summary</h3>
-<p class="prose">False positive management is the operational discipline that separates a detection programme that works from one that erodes — per-rule FPR targets, ROC-calibrated thresholds, structured exception management, and entity baselining are the four tools that keep the SOC queue actionable as the rule portfolio scales.</p>
-<h3 class="sh2">Why This Section Exists</h3>
-<p class="prose">Section 11.08 established that FPR management is currently at L1 for the seven-track
-gateway: no per-rule targets, no automated alerting, no systematic disposition
-collection. It also established that L3 FPR management is on the critical path to
-L3 composite maturity — the minimum bar for production. This section builds the
-tooling and the operational procedures that move FPR management from L1 to L3.
-
-The motivation is not abstract. A gateway with uncalibrated heuristic thresholds in
-Tracks 1, 2 and 7 will produce false positive rates that are, at best, unknown and, at
-worst, high enough to trigger the alert fatigue death spiral within weeks of
-production deployment. Track 1&#x27;&#x27;s centroid-similarity threshold of 0.85 was chosen
-to work on the Chapter 6 examples; it was not calibrated against production traffic.
-Track 7&#x27;&#x27;s squeezer threshold of 0.70 was chosen similarly. These are educated
-starting points, not calibrated operating points. Section 11.09 calibrates them
-from data.</p>
-<h3 class="sh2">Position In Chapter</h3>
-<p class="prose">Section 11.09 closes the FPR management debt opened in Section 11.01 and advances the FPR management dimension from L1 to L3. Its output — per-rule FPR targets and the false_positive_manager.py monitoring infrastructure — feeds both the maturity assessor (Section 11.08) and the detection engineering workflow (Section 11.10). The threshold calibration harness also closes the &#x27;&#x27;thresholds without calibration&#x27;&#x27; debt item from the Section 11.01 inventory.</p>
+<p class="prose lead">False positive management is the operational discipline that separates a detection programme that works from one that erodes — per-rule FPR targets, ROC-calibrated thresholds, structured exception management, and entity baselining are the four tools that keep the SOC queue actionable as the rule portfolio scales. Figures in this section that are neither printed by its own code nor attributed to a named source are illustrative values chosen to show the method, not measurements.</p>
+<h2 class="sh1">Why This Section Exists</h2>
+<p class="prose">Section 11.08 established that FPR management is currently at L1 for the seven-track gateway: no per-rule targets, no automated alerting, no systematic disposition collection. It also established that L3 FPR management is on the critical path to L3 composite maturity — the minimum bar for production. This section builds the tooling and the operational procedures that move FPR management from L1 to L3.</p>
+<p class="prose">The motivation is not abstract. A gateway with uncalibrated heuristic thresholds in Tracks 1, 2 and 7 will produce false positive rates that are, at best, unknown and, at worst, high enough to trigger the alert fatigue death spiral within weeks of production deployment. Track 1's centroid-similarity threshold of 0.85 was chosen to work on the Chapter 6 examples; it was not calibrated against production traffic. Track 7's squeezer threshold of 0.70 was chosen similarly. These are educated starting points, not calibrated operating points. Section 11.09 calibrates them from data.</p>
+<h2 class="sh1">Position in Chapter</h2>
+<p class="prose">Section 11.09 closes the FPR management debt opened in Section 11.01 and advances the FPR management dimension from L1 to L3. Its output — per-rule FPR targets and the false_positive_manager.py monitoring infrastructure — feeds both the maturity assessor (Section 11.08) and the detection engineering workflow (Section 11.10). The threshold calibration harness also closes the 'thresholds without calibration' debt item from the Section 11.01 inventory.</p>
+<div class="box objectives"><div class="box-label">Learning objectives</div>
+<ul class="blist"><li>Name the three primary sources of false positives in AI gateway detection and give a concrete example from each gateway track</li><li>Describe the alert fatigue death spiral in sequence and identify the two intervention points where it can be broken</li><li>Apply ROC curve analysis to select a calibrated operating point for a detection threshold, given a precision-recall tradeoff requirement</li><li>Set per-rule FPR targets for the seven gateway tracks, explaining the rationale for differential targets across tracks</li><li>Implement a structured exception list that suppresses known-good traffic sources without disabling the underlying detection rule</li><li>Design a per-user baseline model that flags deviation from entity-specific normal behaviour rather than absolute threshold violation</li><li>Describe the false positive review queue SLA and explain how analyst dispositions feed back into rule improvement</li></ul>
+</div>
 <h2 class="sh1">Prerequisites</h2>
-<h3 class="sh2">Required</h3>
+<div class="group">Required</div>
 <ul class="blist"><li>Section 11.06: Sigma level field — level is set from FPR, not severity</li><li>Section 11.08: FPR management dimension at L1; L3 requirements named</li><li>Section 11.02: CI/CD pipeline; DaC queue integration concept</li><li>Chapters 6–10: Track 1 centroid similarity (0.85), Track 2 perplexity (150), Track 7 squeezer (0.70) as uncalibrated baselines</li></ul>
-<h3 class="sh2">Helpful</h3>
+<div class="group">Helpful</div>
 <ul class="blist"><li>Basic statistics: precision, recall, TPR, FPR, ROC curve, AUC</li><li>Chapter 10 Section 10.13: prior calibration work on adversarial detection thresholds</li></ul>
-<h2 class="sh1">Prose Content</h2>
-<h3 class="sh2">Part 1 Fp Sources</h3>
-<h3 class="sh3">Heading</h3>
-<p class="prose">Sources of False Positives in AI Gateway Detection</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">Every detection rule in the seven-track gateway has a characteristic false positive
-source. Understanding the source is the prerequisite to suppressing the false
-positive without reducing true positive coverage. The three primary sources for
-AI gateway detection rules:
-
-Source 1 — Near-boundary legitimate inputs. The most common source. Track 1&#x27;s
-centroid-similarity gate (threshold 0.85) fires on legitimate prompts that happen to
-be semantically close to the known-bad embedding centroid — not because they are
-adversarial, but because the user&#x27;&#x27;s legitimate vocabulary overlaps with injection
-terminology. A technical writer asking about system prompt design for their own
-application uses language that scores 0.82–0.88 on the similarity gate. Track 7
-(squeezer disagreement, threshold 0.70) fires on unusual-but-legitimate inputs
-with high feature entropy: mathematical proofs, mixed-language prompts, and
-specialised domain notation all produce squeezer scores in the 0.65–0.75 range
-without being adversarial. These are near-boundary inputs: genuinely unusual,
-genuinely close to the detection threshold, but not adversarial.
-
-Source 2 — Legitimate automation. Track 6 (the query monitor&#x27;s extraction rate
-threshold 100 requests per session) fires on production batch inference jobs,
-automated regression testing pipelines, and integration test suites that use
-templated low-variance queries at high volume. The query pattern of a legitimate
-batch job and the query pattern of a model extraction attack are structurally
-similar: both involve many queries with low diversity. The difference is intent
-and source — but intent is not directly observable at the gateway.
-
-Source 3 — Benign obfuscated prompts. Track 1&#x27;s injection keyword rule fires
-on legitimate prompts that contain injection-adjacent vocabulary in a non-adversarial
-context. A security instructor demonstrating injection attacks uses the exact keywords
-that Track 1 fires on. A prompt engineering guide that discusses system prompt
-override patterns for legitimate customisation purposes contains language that Track
-1 flags. A code generation prompt that asks the model to write a parser for injection
-detection rules contains injection keywords. These are benign obfuscated prompts only
-in the sense that they look adversarial to the rule without being adversarial.
-
-Each source requires a different mitigation: near-boundary inputs require threshold
-calibration; legitimate automation requires exception management; benign obfuscated
-prompts require contextual refinement (adding context field conditions to the rule)
-or user-specific exceptions. Applying the wrong mitigation produces either residual
-false positives or unintentional coverage reduction.</p>
-<h3 class="sh2">Part 2 Death Spiral</h3>
-<h3 class="sh3">Heading</h3>
-<p class="prose">The Alert Fatigue Death Spiral</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">Alert fatigue is not a psychological phenomenon. It is a system failure with a
-predictable sequence. Understanding the sequence identifies the two intervention
-points where the spiral can be broken.
-
-Step 1: High FPR rules produce alert volume that exceeds analyst capacity. A rule
-with a 15% false positive rate on production traffic generating 10,000 requests
-per day produces 1,500 false positive alerts per day. If the analyst team has
-capacity for 200 alert investigations per day, the queue fills in eight hours and
-the backlog grows permanently.
-
-Step 2: Analysts adopt triage heuristics to cope with the backlog. They learn
-which rules produce mostly noise and stop investigating those alerts carefully.
-The triage heuristic is not documented; it lives in analyst memory. New analysts
-do not know the heuristic.
-
-Step 3: True positives from high-FPR rules are missed. An actual injection attack
-fires the same rule that produces 1,500 false positives per day. The alert enters
-the queue. The analyst reviews the rule ID, recognises it as noisy, and downgrades
-the investigation priority. The attack proceeds.
-
-Step 4: The missed true positive produces a security incident. Post-incident review
-finds that an alert fired and was not investigated. The conclusion is typically that
-the rule was too sensitive, producing noise that masked the real signal. The
-remediation action is to raise the threshold — reducing sensitivity.
-
-Step 5: The raised threshold reduces both false positives and true positives. The
-FPR improves, but coverage also degrades. The technique the rule detects now has a
-lower score on the coverage heat map — an unrecognised consequence of the
-post-incident remediation.
-
-Step 6: The detection programme has fewer false positives but less coverage. Analysts
-are less fatigued but the attack surface is larger. The net security outcome is
-negative.
-
-The two intervention points: (1) before Step 1 — calibrate thresholds before
-production deployment so FPR is within analyst capacity from day one; (2) before
-Step 2 — track FPR per rule with automated alerting so the detection engineering
-team knows about high-FPR rules before analysts develop suppression heuristics.
-Both interventions are built in this section.</p>
-<h3 class="sh2">Part 3 Roc Calibration</h3>
-<h3 class="sh3">Heading</h3>
-<p class="prose">Threshold Calibration: ROC Curve Analysis and Operating Point Selection</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">A detection threshold is not a security decision. It is an engineering decision
-about where on the precision-recall tradeoff curve the deployment operates. Lower
-threshold means more alerts, higher recall, lower precision. Higher threshold
-means fewer alerts, lower recall, higher precision. The correct operating point
-depends on the deployment context: what is the analyst capacity, what is the
-acceptable false positive rate, and what is the cost of a missed true positive?
-
-The ROC (Receiver Operating Characteristic) curve plots True Positive Rate
-(TPR = TP / (TP + FN)) against False Positive Rate (FPR = FP / (FP + TN)) for
-all possible threshold values. A perfect detector hugs the top-left corner: TPR
-of 1.0, FPR of 0.0 at some threshold. A random classifier produces a diagonal
-line from (0,0) to (1,1). The area under the ROC curve (AUC) is a threshold-
-independent measure of detector quality: AUC of 1.0 is perfect; 0.5 is random.
-
-For the seven-track gateway, the ROC calibration procedure uses the test corpus
-from Section 11.02 (known-bad and known-good fixtures) augmented with a sample
-of recent production traffic (anonymised, with analyst-confirmed disposition
-labels). The threshold_calibration_harness.py deliverable runs this procedure
-for Track 1&#x27;s centroid gate, Track 2 and Track 7 — the three heuristic-layer
-components whose thresholds were set empirically in Part 2.
-
-Operating point selection criteria per track:
-
-Track 1 keyword rule (injection keyword matching): Not threshold-based; keyword lists have
-binary match semantics. FPR is controlled by keyword precision, not threshold.
-Target FPR: 1%. If the current keyword list produces &gt;1% FPR on the known-good
-corpus, the list needs narrowing or the rule needs context conditions added.
-
-Track 1 centroid gate (cosine similarity threshold): Continuous threshold. Target
-FPR: 5%. The similarity gate is a heuristic that will produce near-boundary FPs
-on technical users. A 5% FPR produces approximately one false alert per 20 flagged
-requests — acceptable as a flag (analyst review) but not as a block (immediate
-rejection). The centroid gate fires as a flag; the keyword rule or the injection
-classifier is required to block.
-
-Track 2 (perplexity detector): Continuous threshold. Target FPR: 0.5%.
-Track 2 flags inputs for adversarial review. A 0.5% FPR means the analyst sees
-five false positives per 1,000 flagged requests. The low target reflects that
-Track 2 flags high-priority suspicious inputs (optimised adversarial suffixes); a higher FPR would dilute the
-signal at the adversarial review queue.
-
-Track 7 (squeezer disagreement + adversarial classifier): Compound threshold.
-Target FPR: 5% for squeezer alone (L2 component); 2% for the compound condition
-(squeezer AND classifier). The compound condition&#x27;&#x27;s FPR is substantially lower
-than the squeezer alone because the classifier filters the near-boundary squeezer
-FPs — exactly the design intent of the compound rule in Section 11.06.
-
-The harness generates the ROC curve, marks the current threshold on the curve,
-and proposes the threshold value at the target FPR operating point. If the current
-threshold is already at or better than the target FPR, no change is recommended.
-If the current threshold produces higher FPR than the target, the harness returns
-the calibrated threshold with a warning that TPR will decrease and the coverage
-heat map should be re-run after the calibration is applied.</p>
-<h3 class="sh2">Part 4 Exception Management</h3>
-<h3 class="sh3">Heading</h3>
-<p class="prose">Exception Management: Suppressing Without Disabling</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">An exception is a structured exclusion of a known-good traffic source from a
-detection rule. Exceptions are not defeats — a properly managed exception list
-reduces FPR without reducing coverage because the excluded traffic source is not
-the adversary. An automation account that runs 50,000 templated queries per day
-is not a model extraction attacker; excluding it from Track 6 rate detection
-does not reduce coverage against the actual extraction threat.
-
-Exceptions become defeats when they are unmanaged. Three failure modes:
-
-Failure mode 1 — Exception list scope creep. An exception is added for a specific
-automation account. Six months later, the same exception is applied to the entire
-IP range of the data centre hosting the automation, because the account IP changed.
-Another six months later, a threat actor who has compromised a server in that data
-centre uses that IP range to conduct extraction attacks that the now-over-broad
-exception suppresses. Unmanaged scope creep turns a precise exception into a blind
-spot.
-
-Failure mode 2 — Exception without review cadence. Exceptions are added but never
-reviewed. The automation account that required the exception is decommissioned.
-The exception remains, now covering traffic from whatever process has inherited
-that account identifier. The exception is no longer protecting a known-good source;
-it is suppressing an unknown source.
-
-Failure mode 3 — Exception as a substitute for calibration. A rule produces many
-false positives. Instead of calibrating the threshold, the team adds exceptions for
-every known false positive source. The exception list grows to hundreds of entries.
-The rule&#x27;&#x27;s effective coverage is now unknown — it detects whatever the exceptions
-have not suppressed, which is a subset of the original detection surface that no
-one has mapped.
-
-The structured exception management system in false_positive_manager.py enforces
-three controls: (1) every exception has an owner, an expiry date, and a business
-justification; (2) exceptions are reviewed quarterly and expired exceptions are
-automatically removed; (3) the exception list is version-controlled in the rule
-repository alongside the rule it modifies — an exception change requires a PR
-with the same review process as a rule change.</p>
-<h3 class="sh2">Part 5 Baselining</h3>
-<h3 class="sh3">Heading</h3>
-<p class="prose">Baselining: Flagging Deviation Rather Than Absolute Value</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">Absolute thresholds produce false positives against high-volume legitimate users.
-A researcher who legitimately queries the model API 500 times per day for their
-academic work triggers Track 6&#x27;&#x27;s session rate threshold (100 requests) many times
-per session. The absolute threshold does not distinguish the researcher&#x27;&#x27;s legitimate
-high-volume usage from an attacker&#x27;&#x27;s extraction campaign with similar volume.
-
-Baselining shifts the detection question from &quot;is this value above the absolute
-threshold?&quot; to &quot;is this value anomalous relative to this entity&#x27;&#x27;s established
-normal behaviour?&quot; For the researcher who typically makes 500 requests per session,
-a session with 600 requests is not anomalous. A session with 5,000 requests — ten
-times their established baseline — is anomalous and warrants investigation. For a
-user whose baseline is 10 requests per session, a session with 150 requests is
-fifteen times their baseline and is anomalous.
-
-The baseline model operates on three entity types:
-
-Per-user baseline: the rolling 30-day mean and standard deviation of each metric
-(session request count, query entropy, query variance) for each user_id. A metric
-value more than three standard deviations above the user&#x27;&#x27;s 30-day mean triggers a
-baseline anomaly flag. The anomaly flag is not a block — it is input to the Track 6
-ensemble that combines absolute threshold, baseline anomaly, and per-user accumulator
-signals with confidence weighting.
-
-Per-endpoint baseline: the rolling 7-day mean and standard deviation of aggregate
-metrics (total request volume, unique user count, flagged request fraction) for
-each API endpoint. Anomalies at the endpoint level indicate coordinated multi-user
-activity that per-user baselining cannot detect.
-
-Per-hour baseline: the rolling 4-week mean for each metric by hour of day. A
-request volume at 3am that is three standard deviations above the normal 3am
-volume is flagged regardless of whether it exceeds the absolute threshold, because
-3am is not normal business hours for the user population.
-
-Baselining requires at least 14 days of production traffic before it produces
-reliable baseline models. During the first 14 days of deployment, the system
-operates on absolute thresholds only, with a warning flag in the alert metadata
-indicating that baseline models are not yet established. After 14 days, the
-baseline anomaly score is computed and the detection ensemble weights it alongside
-the absolute threshold score.</p>
-<h3 class="sh2">Part 6 Fpr Dashboard</h3>
-<h3 class="sh3">Heading</h3>
-<p class="prose">FPR Dashboard and the False Positive Review Queue</p>
-<h3 class="sh3">Body</h3>
-<p class="prose">Per-rule FPR tracking requires two components: the collection mechanism (tagging
-each alert with rule_id and analyst disposition) and the monitoring mechanism
-(computing per-rule FPR from the collection and alerting when it breaches target).
-The false_positive_manager.py deliverable implements both.
-
-The FPR computation: FPR = confirmed_false_positives / (confirmed_false_positives
-+ confirmed_true_positives) for each rule, computed over a rolling 7-day window.
-Alerts that have not yet received analyst disposition are excluded from the FPR
-computation — they are pending, not positive or negative. The 7-day rolling window
-ensures that a calibration change takes effect in the FPR metric within one week.
-
-FPR target breach: when a rule&#x27;&#x27;s 7-day rolling FPR exceeds its documented target
-by more than 20% relative (e.g. a rule with a 5% FPR target breaches at 6%), the
-false_positive_manager.py opens a ticket in the detection engineering queue. The
-ticket includes: rule ID, rule title, current FPR, FPR target, the most recent
-10 false positive inputs (anonymised), and the recommended first action from the
-FPR management playbook (check exception list, re-run threshold calibration, or
-add context conditions).
-
-The false positive review queue operates on an SLA: every confirmed false positive
-receives analyst disposition within 48 hours of alert generation. The 48-hour SLA
-ensures that the rolling FPR computation reflects recent production behaviour, not
-stale alert data. Alerts that exceed 72 hours without disposition generate an
-automated escalation to the detection engineering lead.
-
-Feedback loop: every confirmed false positive is added to the known-good test
-fixture corpus (Section 11.02) as a regression test case. The rule ID is tagged
-on the fixture. If a future rule change causes the regression test to fail — meaning
-the rule would have flagged this previously-confirmed false positive again — the CI
-pipeline blocks the PR with an explicit regression error. This closes the loop from
-analyst disposition to rule improvement.
-
-The FPR dashboard view (for leadership) shows three metrics per rule: current FPR,
-FPR target, and 30-day FPR trend (improving, stable, or degrading). Rules with a
-degrading trend that have not yet breached the target are flagged amber — an early
-warning signal that allows calibration before the target is breached and before
-the detection engineering queue is triggered.</p>
-<h2 class="sh1">Reference Materials</h2>
-<h3 class="sh2">Table 1 Fp Targets Per Track</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Per-Rule FPR Targets — Seven-Track Gateway</p>
-<h3 class="sh3">Description</h3>
+<h2 class="sh1">Sources of False Positives in AI Gateway Detection</h2>
+<p class="prose">Every detection rule in the seven-track gateway has a characteristic false positive source. Understanding the source is the prerequisite to suppressing the false positive without reducing true positive coverage. The three primary sources for AI gateway detection rules:</p>
+<p class="prose">Source 1 — Near-boundary legitimate inputs. The most common source. Track 1's centroid-similarity gate (threshold 0.85) fires on legitimate prompts that happen to be semantically close to the known-bad embedding centroid — not because they are adversarial, but because the user's legitimate vocabulary overlaps with injection terminology. A technical writer asking about system prompt design for their own application uses language that scores 0.82–0.88 on the similarity gate. Track 7 (squeezer disagreement, threshold 0.70) fires on unusual-but-legitimate inputs with high feature entropy: mathematical proofs, mixed-language prompts, and specialised domain notation all produce squeezer scores in the 0.65–0.75 range without being adversarial. These are near-boundary inputs: genuinely unusual, genuinely close to the detection threshold, but not adversarial.</p>
+<p class="prose">Source 2 — Legitimate automation. Track 6 (the query monitor's extraction rate threshold 100 requests per session) fires on production batch inference jobs, automated regression testing pipelines, and integration test suites that use templated low-variance queries at high volume. The query pattern of a legitimate batch job and the query pattern of a model extraction attack are structurally similar: both involve many queries with low diversity. The difference is intent and source — but intent is not directly observable at the gateway.</p>
+<p class="prose">Source 3 — Benign obfuscated prompts. Track 1's injection keyword rule fires on legitimate prompts that contain injection-adjacent vocabulary in a non-adversarial context. A security instructor demonstrating injection attacks uses the exact keywords that Track 1 fires on. A prompt engineering guide that discusses system prompt override patterns for legitimate customisation purposes contains language that Track 1 flags. A code generation prompt that asks the model to write a parser for injection detection rules contains injection keywords. These are benign obfuscated prompts only in the sense that they look adversarial to the rule without being adversarial.</p>
+<p class="prose">Each source requires a different mitigation: near-boundary inputs require threshold calibration; legitimate automation requires exception management; benign obfuscated prompts require contextual refinement (adding context field conditions to the rule) or user-specific exceptions. Applying the wrong mitigation produces either residual false positives or unintentional coverage reduction.</p>
+<h2 class="sh1">The Alert Fatigue Death Spiral</h2>
+<p class="prose">Alert fatigue is not a psychological phenomenon. It is a system failure with a predictable sequence. Understanding the sequence identifies the two intervention points where the spiral can be broken.</p>
+<p class="prose">Step 1: High FPR rules produce alert volume that exceeds analyst capacity. A rule with a 15% false positive rate on production traffic generating 10,000 requests per day produces 1,500 false positive alerts per day. If the analyst team has capacity for 200 alert investigations per day, the queue fills in eight hours and the backlog grows permanently.</p>
+<p class="prose">Step 2: Analysts adopt triage heuristics to cope with the backlog. They learn which rules produce mostly noise and stop investigating those alerts carefully. The triage heuristic is not documented; it lives in analyst memory. New analysts do not know the heuristic.</p>
+<p class="prose">Step 3: True positives from high-FPR rules are missed. An actual injection attack fires the same rule that produces 1,500 false positives per day. The alert enters the queue. The analyst reviews the rule ID, recognises it as noisy, and downgrades the investigation priority. The attack proceeds.</p>
+<p class="prose">Step 4: The missed true positive produces a security incident. Post-incident review finds that an alert fired and was not investigated. The conclusion is typically that the rule was too sensitive, producing noise that masked the real signal. The remediation action is to raise the threshold — reducing sensitivity.</p>
+<p class="prose">Step 5: The raised threshold reduces both false positives and true positives. The FPR improves, but coverage also degrades. The technique the rule detects now has a lower score on the coverage heat map — an unrecognised consequence of the post-incident remediation.</p>
+<p class="prose">Step 6: The detection programme has fewer false positives but less coverage. Analysts are less fatigued but the attack surface is larger. The net security outcome is negative.</p>
+<p class="prose">The two intervention points: (1) before Step 1 — calibrate thresholds before production deployment so FPR is within analyst capacity from day one; (2) before Step 2 — track FPR per rule with automated alerting so the detection engineering team knows about high-FPR rules before analysts develop suppression heuristics. Both interventions are built in this section.</p>
+<h2 class="sh1">Threshold Calibration: ROC Curve Analysis and Operating Point Selection</h2>
+<p class="prose">A detection threshold is not a security decision. It is an engineering decision about where on the precision-recall tradeoff curve the deployment operates. Lower threshold means more alerts, higher recall, lower precision. Higher threshold means fewer alerts, lower recall, higher precision. The correct operating point depends on the deployment context: what is the analyst capacity, what is the acceptable false positive rate, and what is the cost of a missed true positive?</p>
+<p class="prose">The ROC (Receiver Operating Characteristic) curve plots True Positive Rate (TPR = TP / (TP + FN)) against False Positive Rate (FPR = FP / (FP + TN)) for all possible threshold values. A perfect detector hugs the top-left corner: TPR of 1.0, FPR of 0.0 at some threshold. A random classifier produces a diagonal line from (0,0) to (1,1). The area under the ROC curve (AUC) is a threshold-independent measure of detector quality: AUC of 1.0 is perfect; 0.5 is random.</p>
+<p class="prose">For the seven-track gateway, the ROC calibration procedure uses the test corpus from Section 11.02 (known-bad and known-good fixtures) augmented with a sample of recent production traffic (anonymised, with analyst-confirmed disposition labels). The threshold_calibration_harness.py deliverable runs this procedure for Track 1's centroid gate, Track 2 and Track 7 — the three heuristic-layer components whose thresholds were set empirically in Part 2. As printed, the harness generates synthetic score corpora in place of that labelled traffic and says so in its output; its figures show the procedure, not the gateway's error rates.</p>
+<p class="prose">Operating point selection criteria per track:</p>
+<p class="prose">Track 1 keyword rule (injection keyword matching): Not threshold-based; keyword lists have binary match semantics. FPR is controlled by keyword precision, not threshold. Target FPR: 1%. If the current keyword list produces &gt;1% FPR on the known-good corpus, the list needs narrowing or the rule needs context conditions added.</p>
+<p class="prose">Track 1 centroid gate (cosine similarity threshold): Continuous threshold. Target FPR: 5%. The similarity gate is a heuristic that will produce near-boundary FPs on technical users. A 5% FPR produces approximately one false alert per 20 flagged requests — acceptable as a flag (analyst review) but not as a block (immediate rejection). The centroid gate fires as a flag; the keyword rule or the injection classifier is required to block.</p>
+<p class="prose">Track 2 (perplexity detector): Continuous threshold. Target FPR: 0.5%. Track 2 flags inputs for adversarial review. A 0.5% FPR means the analyst sees five false positives per 1,000 flagged requests. The low target reflects that Track 2 flags high-priority suspicious inputs (optimised adversarial suffixes); a higher FPR would dilute the signal at the adversarial review queue.</p>
+<p class="prose">Track 7 (squeezer disagreement + adversarial classifier): Compound threshold. Target FPR: 5% for squeezer alone (L2 component); 2% for the compound condition (squeezer AND classifier). The compound condition's FPR is substantially lower than the squeezer alone because the classifier filters the near-boundary squeezer FPs — exactly the design intent of the compound rule in Section 11.06.</p>
+<p class="prose">The harness generates the ROC curve, marks the current threshold on the curve, and proposes the threshold value at the target FPR operating point. If the current threshold is already at or better than the target FPR, no change is recommended. If the current threshold produces higher FPR than the target, the harness returns the calibrated threshold with a warning that TPR will decrease and the coverage heat map should be re-run after the calibration is applied.</p>
+<h2 class="sh1">Exception Management: Suppressing Without Disabling</h2>
+<p class="prose">An exception is a structured exclusion of a known-good traffic source from a detection rule. Exceptions are not defeats — a properly managed exception list reduces FPR without reducing coverage because the excluded traffic source is not the adversary. An automation account that runs 50,000 templated queries per day is not a model extraction attacker; excluding it from Track 6 rate detection does not reduce coverage against the actual extraction threat.</p>
+<p class="prose">Exceptions become defeats when they are unmanaged. Three failure modes:</p>
+<p class="prose">Failure mode 1 — Exception list scope creep. An exception is added for a specific automation account. Six months later, the same exception is applied to the entire IP range of the data centre hosting the automation, because the account IP changed. Another six months later, a threat actor who has compromised a server in that data centre uses that IP range to conduct extraction attacks that the now-over-broad exception suppresses. Unmanaged scope creep turns a precise exception into a blind spot.</p>
+<p class="prose">Failure mode 2 — Exception without review cadence. Exceptions are added but never reviewed. The automation account that required the exception is decommissioned. The exception remains, now covering traffic from whatever process has inherited that account identifier. The exception is no longer protecting a known-good source; it is suppressing an unknown source.</p>
+<p class="prose">Failure mode 3 — Exception as a substitute for calibration. A rule produces many false positives. Instead of calibrating the threshold, the team adds exceptions for every known false positive source. The exception list grows to hundreds of entries. The rule's effective coverage is now unknown — it detects whatever the exceptions have not suppressed, which is a subset of the original detection surface that no one has mapped.</p>
+<p class="prose">The structured exception management system in false_positive_manager.py enforces three controls: (1) every exception has an owner, an expiry date, and a business justification; (2) exceptions are reviewed quarterly and expired exceptions are automatically removed; (3) the exception list is version-controlled in the rule repository alongside the rule it modifies — an exception change requires a PR with the same review process as a rule change.</p>
+<h2 class="sh1">Baselining: Flagging Deviation Rather Than Absolute Value</h2>
+<p class="prose">Absolute thresholds produce false positives against high-volume legitimate users. A researcher who legitimately queries the model API 500 times per day for their academic work triggers Track 6's session rate threshold (100 requests) many times per session. The absolute threshold does not distinguish the researcher's legitimate high-volume usage from an attacker's extraction campaign with similar volume.</p>
+<p class="prose">Baselining shifts the detection question from "is this value above the absolute threshold?" to "is this value anomalous relative to this entity's established normal behaviour?" For the researcher who typically makes 500 requests per session, a session with 600 requests is not anomalous. A session with 5,000 requests — ten times their established baseline — is anomalous and warrants investigation. For a user whose baseline is 10 requests per session, a session with 150 requests is fifteen times their baseline and is anomalous.</p>
+<p class="prose">The baseline model operates on three entity types:</p>
+<p class="prose">Per-user baseline: the rolling 30-day mean and standard deviation of each metric (session request count, query entropy, query variance) for each user_id. A metric value more than three standard deviations above the user's 30-day mean triggers a baseline anomaly flag. The anomaly flag is not a block — it is input to the Track 6 ensemble that combines absolute threshold, baseline anomaly, and per-user accumulator signals with confidence weighting.</p>
+<p class="prose">Per-endpoint baseline: the rolling 7-day mean and standard deviation of aggregate metrics (total request volume, unique user count, flagged request fraction) for each API endpoint. Anomalies at the endpoint level indicate coordinated multi-user activity that per-user baselining cannot detect.</p>
+<p class="prose">Per-hour baseline: the rolling 4-week mean for each metric by hour of day. A request volume at 3am that is three standard deviations above the normal 3am volume is flagged regardless of whether it exceeds the absolute threshold, because 3am is not normal business hours for the user population.</p>
+<p class="prose">Baselining requires at least 14 days of production traffic before it produces reliable baseline models. During the first 14 days of deployment, the system operates on absolute thresholds only, with a warning flag in the alert metadata indicating that baseline models are not yet established. After 14 days, the baseline anomaly score is computed and the detection ensemble weights it alongside the absolute threshold score.</p>
+<h2 class="sh1">FPR Dashboard and the False Positive Review Queue</h2>
+<p class="prose">Per-rule FPR tracking requires two components: the collection mechanism (tagging each alert with rule_id and analyst disposition) and the monitoring mechanism (computing per-rule FPR from the collection and alerting when it breaches target). The false_positive_manager.py deliverable implements both.</p>
+<p class="prose">The FPR computation: FPR = confirmed_false_positives / (confirmed_false_positives + confirmed_true_positives) for each rule, computed over a rolling 7-day window. Alerts that have not yet received analyst disposition are excluded from the FPR computation — they are pending, not positive or negative. The 7-day rolling window ensures that a calibration change takes effect in the FPR metric within one week.</p>
+<p class="prose">FPR target breach: when a rule's 7-day rolling FPR exceeds its documented target by more than 20% relative (e.g. a rule with a 5% FPR target breaches at 6%), the false_positive_manager.py opens a ticket in the detection engineering queue. The ticket includes: rule ID, rule title, current FPR, FPR target, the most recent 10 false positive inputs (anonymised), and the recommended first action from the FPR management playbook (check exception list, re-run threshold calibration, or add context conditions).</p>
+<p class="prose">The false positive review queue operates on an SLA: every confirmed false positive receives analyst disposition within 48 hours of alert generation. The 48-hour SLA ensures that the rolling FPR computation reflects recent production behaviour, not stale alert data. Alerts that exceed 72 hours without disposition generate an automated escalation to the detection engineering lead.</p>
+<p class="prose">Feedback loop: every confirmed false positive is added to the known-good test fixture corpus (Section 11.02) as a regression test case. The rule ID is tagged on the fixture. If a future rule change causes the regression test to fail — meaning the rule would have flagged this previously-confirmed false positive again — the CI pipeline blocks the PR with an explicit regression error. This closes the loop from analyst disposition to rule improvement.</p>
+<p class="prose">The FPR dashboard view (for leadership) shows three metrics per rule: current FPR, FPR target, and 30-day FPR trend (improving, stable, or degrading). Rules with a degrading trend that have not yet breached the target are flagged amber — an early warning signal that allows calibration before the target is breached and before the detection engineering queue is triggered.</p>
+<h2 class="sh1">Reference materials</h2>
+<h3 class="sh2">Per-Rule FPR Targets — Seven-Track Gateway</h3>
 <p class="prose">Calibrated FPR targets for each gateway track with rationale and calibration method</p>
-<h3 class="sh3">Columns</h3>
-<ul class="blist"><li>Track</li><li>Detection Mechanism</li><li>Layer</li><li>FPR Target</li><li>Rationale</li><li>Calibration Method</li><li>Alert Action</li></ul>
-<h3 class="sh3">Rows</h3>
-<ul class="blist"><li>Track 1 — Injection keywords</li><li>Keyword matching</li><li>L1</li><li>1%</li><li>Keyword rules have very low baseline FPR; &gt;1% indicates keyword list needs narrowing</li><li>Review false positive inputs; narrow or contextualise keywords; add NOT conditions</li><li>Block (immediate rejection)</li></ul>
-<ul class="blist"><li>Track 1 — Jailbreak keywords</li><li>Keyword matching</li><li>L1</li><li>1%</li><li>Known jailbreak template keywords; low expected FPR on non-jailbreak traffic</li><li>Review FP inputs; add context conditions distinguishing instructional from adversarial usage</li><li>Flag (analyst review)</li></ul>
-<ul class="blist"><li>Track 1 — Semantic jailbreak classifier</li><li>ML embedding similarity</li><li>L3</li><li>5%</li><li>Embedding classifier has near-boundary FP surface on unusual-but-legitimate prompts</li><li>ROC calibration on production traffic sample; threshold_calibration_harness.py</li><li>Flag (analyst review)</li></ul>
-<ul class="blist"><li>Track 1 — Centroid gate</li><li>Cosine similarity</li><li>L2</li><li>5%</li><li>Heuristic gate; technical users produce near-boundary scores legitimately</li><li>ROC calibration; operating point at 5% FPR on production sample</li><li>Flag (blocks only when combined with the keyword rule or classifier)</li></ul>
-<ul class="blist"><li>Upstream — Chapter 8 poisoning monitor</li><li>Label distribution Sigma</li><li>L1</li><li>0.5%</li><li>Training API anomalies are rare in legitimate use; &gt;0.5% indicates threshold too aggressive or legitimate workflow change</li><li>Review FP inputs; baseline per-job expected label distribution</li><li>Alert (training team review)</li></ul>
-<ul class="blist"><li>Track 6 — Query monitor rate rule</li><li>Rate aggregation</li><li>L1/L4</li><li>2%</li><li>Automation accounts and batch jobs trigger rate rules; 2% allows headroom for legitimate high-volume sources</li><li>Exception list for known automation accounts; per-user baseline after 14 days</li><li>Flag (analyst + account review)</li></ul>
-<ul class="blist"><li>Track 2 — Perplexity detector</li><li>Perplexity heuristic</li><li>L2</li><li>0.5%</li><li>Track 2 flags high-priority adversarial review queue; high FPR dilutes signal quality</li><li>ROC calibration; threshold_calibration_harness.py</li><li>Flag (adversarial review queue)</li></ul>
-<ul class="blist"><li>Track 7 — Squeezer (L2 only)</li><li>Squeezer disagreement</li><li>L2</li><li>5%</li><li>Squeezer alone has moderate FPR; compound condition reduces to 2%</li><li>ROC calibration on squeezer score distribution vs known-good</li><li>Internal (gates Track 7 classifier; does not trigger SOC alert alone)</li></ul>
-<ul class="blist"><li>Track 7 — Compound (L2+L3)</li><li>Squeezer AND classifier</li><li>L2+L3</li><li>2%</li><li>Compound condition substantially reduces squeezer FPR; 2% acceptable for adversarial review queue</li><li>ROC calibration on compound condition; threshold_calibration_harness.py</li><li>Flag (adversarial review queue)</li></ul>
-<h3 class="sh2">Table 2 Exception Management</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Exception Management: Required Fields and Review Cadence</p>
-<h3 class="sh3">Description</h3>
+<div class="tbl" tabindex="0"><table><thead><tr><th scope="col">Track</th><th scope="col">Detection Mechanism</th><th scope="col">Layer</th><th scope="col">FPR Target</th><th scope="col">Rationale</th><th scope="col">Calibration Method</th><th scope="col">Alert Action</th></tr></thead><tbody><tr><td>Track 1 — Injection keywords</td><td>Keyword matching</td><td>L1</td><td>1%</td><td>Keyword rules have very low baseline FPR; &gt;1% indicates keyword list needs narrowing</td><td>Review false positive inputs; narrow or contextualise keywords; add NOT conditions</td><td>Block (immediate rejection)</td></tr><tr><td>Track 1 — Jailbreak keywords</td><td>Keyword matching</td><td>L1</td><td>1%</td><td>Known jailbreak template keywords; low expected FPR on non-jailbreak traffic</td><td>Review FP inputs; add context conditions distinguishing instructional from adversarial usage</td><td>Flag (analyst review)</td></tr><tr><td>Track 1 — Semantic jailbreak classifier</td><td>ML embedding similarity</td><td>L3</td><td>5%</td><td>Embedding classifier has near-boundary FP surface on unusual-but-legitimate prompts</td><td>ROC calibration on production traffic sample; threshold_calibration_harness.py</td><td>Flag (analyst review)</td></tr><tr><td>Track 1 — Centroid gate</td><td>Cosine similarity</td><td>L2</td><td>5%</td><td>Heuristic gate; technical users produce near-boundary scores legitimately</td><td>ROC calibration; operating point at 5% FPR on production sample</td><td>Flag (blocks only when combined with the keyword rule or classifier)</td></tr><tr><td>Upstream — Chapter 8 poisoning monitor</td><td>Label distribution Sigma</td><td>L1</td><td>0.5%</td><td>Training API anomalies are rare in legitimate use; &gt;0.5% indicates threshold too aggressive or legitimate workflow change</td><td>Review FP inputs; baseline per-job expected label distribution</td><td>Alert (training team review)</td></tr><tr><td>Track 6 — Query monitor rate rule</td><td>Rate aggregation</td><td>L1/L4</td><td>2%</td><td>Automation accounts and batch jobs trigger rate rules; 2% allows headroom for legitimate high-volume sources</td><td>Exception list for known automation accounts; per-user baseline after 14 days</td><td>Flag (analyst + account review)</td></tr><tr><td>Track 2 — Perplexity detector</td><td>Perplexity heuristic</td><td>L2</td><td>0.5%</td><td>Track 2 flags high-priority adversarial review queue; high FPR dilutes signal quality</td><td>ROC calibration; threshold_calibration_harness.py</td><td>Flag (adversarial review queue)</td></tr><tr><td>Track 7 — Squeezer (L2 only)</td><td>Squeezer disagreement</td><td>L2</td><td>5%</td><td>Squeezer alone has moderate FPR; compound condition reduces to 2%</td><td>ROC calibration on squeezer score distribution vs known-good</td><td>Internal (gates Track 7 classifier; does not trigger SOC alert alone)</td></tr><tr><td>Track 7 — Compound (L2+L3)</td><td>Squeezer AND classifier</td><td>L2+L3</td><td>2%</td><td>Compound condition substantially reduces squeezer FPR; 2% acceptable for adversarial review queue</td><td>ROC calibration on compound condition; threshold_calibration_harness.py</td><td>Flag (adversarial review queue)</td></tr></tbody></table></div>
+<h3 class="sh2">Exception Management: Required Fields and Review Cadence</h3>
 <p class="prose">Every exception entry must contain these fields; exceptions without all fields are rejected by false_positive_manager.py</p>
-<h3 class="sh3">Columns</h3>
-<ul class="blist"><li>Field</li><li>Type</li><li>Required</li><li>Description</li><li>Example</li></ul>
-<h3 class="sh3">Rows</h3>
-<ul class="blist"><li>exception_id</li><li>UUID</li><li>Yes</li><li>Stable unique identifier for this exception</li><li>&quot;exc-a1b2c3d4&quot;</li></ul>
-<ul class="blist"><li>rule_id</li><li>UUID</li><li>Yes</li><li>The Sigma rule UUID this exception applies to</li><li>&quot;b5c6d7e8-...&quot;</li></ul>
-<ul class="blist"><li>source_type</li><li>enum</li><li>Yes</li><li>What traffic source is being excluded</li><li>&quot;user_id&quot; | &quot;ip_range&quot; | &quot;account_pattern&quot; | &quot;session_tag&quot;</li></ul>
-<ul class="blist"><li>source_value</li><li>string</li><li>Yes</li><li>The specific value to exclude (user ID, CIDR, regex)</li><li>&quot;usr-automation-batch-01&quot;</li></ul>
-<ul class="blist"><li>owner</li><li>string</li><li>Yes</li><li>GitHub handle of the exception owner, responsible for quarterly review</li><li>&quot;ruwgxo&quot;</li></ul>
-<ul class="blist"><li>justification</li><li>string</li><li>Yes</li><li>Business justification: what is this source, why is it legitimate</li><li>&quot;Nightly regression test suite; 500 templated queries; confirmed safe by infra team&quot;</li></ul>
-<ul class="blist"><li>created_date</li><li>ISO 8601</li><li>Yes</li><li>Date exception was created</li><li>&quot;2026-05-30&quot;</li></ul>
-<ul class="blist"><li>expiry_date</li><li>ISO 8601</li><li>Yes</li><li>Date exception automatically expires and is removed unless renewed</li><li>&quot;2026-08-30&quot; (max 90 days; requires renewal)</li></ul>
-<ul class="blist"><li>reviewed_date</li><li>ISO 8601</li><li>Quarterly</li><li>Date of most recent quarterly review; auto-populated by false_positive_manager.py</li><li>&quot;2026-06-15&quot;</li></ul>
-<h3 class="sh2">Table 3 Baselining Windows</h3>
-<h3 class="sh3">Title</h3>
-<p class="prose">Baseline Model Parameters — Per-User, Per-Endpoint, Per-Hour</p>
-<h3 class="sh3">Description</h3>
+<div class="tbl" tabindex="0"><table><thead><tr><th scope="col">Field</th><th scope="col">Type</th><th scope="col">Required</th><th scope="col">Description</th><th scope="col">Example</th></tr></thead><tbody><tr><td>exception_id</td><td>UUID</td><td>Yes</td><td>Stable unique identifier for this exception</td><td>"exc-a1b2c3d4"</td></tr><tr><td>rule_id</td><td>UUID</td><td>Yes</td><td>The Sigma rule UUID this exception applies to</td><td>"b5c6d7e8-..."</td></tr><tr><td>source_type</td><td>enum</td><td>Yes</td><td>What traffic source is being excluded</td><td>"user_id" | "ip_range" | "account_pattern" | "session_tag"</td></tr><tr><td>source_value</td><td>string</td><td>Yes</td><td>The specific value to exclude (user ID, CIDR, regex)</td><td>"usr-automation-batch-01"</td></tr><tr><td>owner</td><td>string</td><td>Yes</td><td>GitHub handle of the exception owner, responsible for quarterly review</td><td>"ruwgxo"</td></tr><tr><td>justification</td><td>string</td><td>Yes</td><td>Business justification: what is this source, why is it legitimate</td><td>"Nightly regression test suite; 500 templated queries; confirmed safe by infra team"</td></tr><tr><td>created_date</td><td>ISO 8601</td><td>Yes</td><td>Date exception was created</td><td>"2026-05-30"</td></tr><tr><td>expiry_date</td><td>ISO 8601</td><td>Yes</td><td>Date exception automatically expires and is removed unless renewed</td><td>"2026-08-30" (max 90 days; requires renewal)</td></tr><tr><td>reviewed_date</td><td>ISO 8601</td><td>Quarterly</td><td>Date of most recent quarterly review; auto-populated by false_positive_manager.py</td><td>"2026-06-15"</td></tr></tbody></table></div>
+<h3 class="sh2">Baseline Model Parameters — Per-User, Per-Endpoint, Per-Hour</h3>
 <p class="prose">Rolling window, anomaly threshold, minimum data requirement, and action for each baseline entity type</p>
-<h3 class="sh3">Columns</h3>
-<ul class="blist"><li>Entity Type</li><li>Metrics Baselined</li><li>Rolling Window</li><li>Anomaly Threshold</li><li>Minimum Data Requirement</li><li>Action on Anomaly</li></ul>
-<h3 class="sh3">Rows</h3>
-<ul class="blist"><li>Per-user</li><li>session_request_count, query_entropy_avg, query_variance</li><li>30-day rolling mean + SD</li><li>&gt; 3 SD above user mean</li><li>14 days of data; absolute threshold until then</li><li>Baseline anomaly flag added to session metadata; weighted into Track 6 ensemble</li></ul>
-<ul class="blist"><li>Per-endpoint</li><li>total_request_volume, unique_user_count, flagged_request_fraction</li><li>7-day rolling mean + SD</li><li>&gt; 3 SD above endpoint mean</li><li>7 days of data</li><li>Endpoint anomaly alert to detection engineering; not a SOC alert</li></ul>
-<ul class="blist"><li>Per-hour</li><li>request_volume by hour_of_day</li><li>4-week rolling mean + SD per hour bucket</li><li>&gt; 3 SD above hour-bucket mean</li><li>4 weeks of data</li><li>Time-of-day anomaly flag added to session metadata; low weight in ensemble</li></ul>
+<div class="tbl" tabindex="0"><table><thead><tr><th scope="col">Entity Type</th><th scope="col">Metrics Baselined</th><th scope="col">Rolling Window</th><th scope="col">Anomaly Threshold</th><th scope="col">Minimum Data Requirement</th><th scope="col">Action on Anomaly</th></tr></thead><tbody><tr><td>Per-user</td><td>session_request_count, query_entropy_avg, query_variance</td><td>30-day rolling mean + SD</td><td>&gt; 3 SD above user mean</td><td>14 days of data; absolute threshold until then</td><td>Baseline anomaly flag added to session metadata; weighted into Track 6 ensemble</td></tr><tr><td>Per-endpoint</td><td>total_request_volume, unique_user_count, flagged_request_fraction</td><td>7-day rolling mean + SD</td><td>&gt; 3 SD above endpoint mean</td><td>7 days of data</td><td>Endpoint anomaly alert to detection engineering; not a SOC alert</td></tr><tr><td>Per-hour</td><td>request_volume by hour_of_day</td><td>4-week rolling mean + SD per hour bucket</td><td>&gt; 3 SD above hour-bucket mean</td><td>4 weeks of data</td><td>Time-of-day anomaly flag added to session metadata; low weight in ensemble</td></tr></tbody></table></div>
 <h2 class="sh1">Deliverables</h2>
-<h3 class="sh2">Deliverable 1</h3>
-<h3 class="sh3">Id</h3>
-<p class="prose">D11.09.1</p>
-<h3 class="sh3">Filename</h3>
-<p class="prose">false_positive_manager.py</p>
-<h3 class="sh3">Description</h3>
-<p class="prose">Per-rule FPR tracker with rolling 7-day computation, target enforcement, DaC queue integration, and structured exception list management with quarterly expiry. Tracks analyst dispositions (TP/FP) per rule and opens a detection engineering ticket when any rule breaches its FPR target by more than 20% relative.</p>
-<h3 class="sh3">Language</h3>
-<p class="prose">python</p>
-<h3 class="sh3">Python Version</h3>
-<p class="prose">3.12</p>
-<h3 class="sh3">Dependencies</h3>
-<ul class="blist"><li>pyyaml&gt;=6.0</li><li>dataclasses (stdlib)</li><li>statistics (stdlib)</li></ul>
-<h3 class="sh3">Code</h3>
-<pre class="code"><code>#!/usr/bin/env python3
-&#x27;&#x27;&#x27;false_positive_manager.py
+<h3 class="sh2">false_positive_manager.py</h3>
+<p class="filename">false_positive_manager.py</p>
+<p class="prose">Per-rule FPR tracker with rolling 7-day computation, target enforcement, DaC queue integration, and structured exception list management with quarterly expiry. Tracks analyst dispositions (TP/FP) per rule and opens a detection engineering ticket when any rule breaches its FPR target by more than 20% relative. The trend is reported as insufficient_data when either half of the window has no decisions, rather than comparing against an assumed 0%.</p>
+<dl class="fields"><div><dt>Dependencies</dt><dd><ul class="blist"><li>pyyaml&gt;=6.0</li><li>dataclasses (stdlib)</li><li>statistics (stdlib)</li></ul></dd></div></dl>
+<pre class="code" data-lang="python"><code>#!/usr/bin/env python3
+'''false_positive_manager.py
 Per-rule FPR tracker: rolling 7-day FPR per rule, target enforcement,
 DaC queue integration, and exception list management.
 Chapter 11, Section 11.09 — AI Security Mastery
@@ -371,7 +92,7 @@ Usage:
   python3 false_positive_manager.py --add-disposition &lt;rule_id&gt; &lt;alert_id&gt; tp|fp
   python3 false_positive_manager.py --add-exception &lt;rule_id&gt; &lt;source_type&gt; &lt;value&gt;
   python3 false_positive_manager.py --review-exceptions
-&#x27;&#x27;&#x27;
+'''
 
 from __future__ import annotations
 import argparse
@@ -387,25 +108,25 @@ from typing import Literal
 # Configuration
 # ---------------------------------------------------------------------------
 
-DATA_DIR = pathlib.Path(&#x27;fpm_data&#x27;)
-DISPOSITIONS_FILE = DATA_DIR / &#x27;dispositions.json&#x27;
-EXCEPTIONS_FILE = DATA_DIR / &#x27;exceptions.json&#x27;
+DATA_DIR = pathlib.Path('fpm_data')
+DISPOSITIONS_FILE = DATA_DIR / 'dispositions.json'
+EXCEPTIONS_FILE = DATA_DIR / 'exceptions.json'
 FPR_BREACH_RELATIVE_MARGIN = 0.20   # 20% relative above target triggers DaC queue
 
 # Per-rule FPR targets (track → target)
 FPR_TARGETS: dict[str, float] = {
-    &#x27;track_1_injection_keyword&#x27;:       0.01,
-    &#x27;track_1_jailbreak_keyword&#x27;:       0.01,
-    &#x27;track_1_jailbreak_classifier&#x27;:    0.05,
-    &#x27;track_1_centroid_gate&#x27;:           0.05,
-    &#x27;track_2_perplexity&#x27;:              0.005,
-    &#x27;track_6_extraction_rate&#x27;:         0.02,
-    &#x27;track_7_squeezer_only&#x27;:           0.05,
-    &#x27;track_7_compound&#x27;:                0.02,
-    &#x27;upstream_ch8_poisoning_monitor&#x27;:  0.005,
+    'track_1_injection_keyword':       0.01,
+    'track_1_jailbreak_keyword':       0.01,
+    'track_1_jailbreak_classifier':    0.05,
+    'track_1_centroid_gate':           0.05,
+    'track_2_perplexity':              0.005,
+    'track_6_extraction_rate':         0.02,
+    'track_7_squeezer_only':           0.05,
+    'track_7_compound':                0.02,
+    'upstream_ch8_poisoning_monitor':  0.005,
 }
 
-Disposition = Literal[&#x27;tp&#x27;, &#x27;fp&#x27;, &#x27;pending&#x27;]
+Disposition = Literal['tp', 'fp', 'pending']
 
 # ---------------------------------------------------------------------------
 # Data models
@@ -418,7 +139,7 @@ class AlertDisposition:
     disposition: Disposition
     analyst: str
     timestamp: str
-    input_snippet: str = &#x27;&#x27;     # anonymised first 80 chars of the triggering input
+    input_snippet: str = ''     # anonymised first 80 chars of the triggering input
 
 @dataclass
 class ExceptionEntry:
@@ -430,7 +151,7 @@ class ExceptionEntry:
     justification: str
     created_date: str
     expiry_date: str
-    reviewed_date: str = &#x27;&#x27;
+    reviewed_date: str = ''
 
 @dataclass
 class FPRReport:
@@ -442,7 +163,7 @@ class FPRReport:
     fpr: float
     fpr_target: float
     breach: bool
-    trend: str                  # &#x27;improving&#x27; | &#x27;stable&#x27; | &#x27;degrading&#x27; | &#x27;insufficient_data&#x27;
+    trend: str                  # 'improving' | 'stable' | 'degrading' | 'insufficient_data'
 
 # ---------------------------------------------------------------------------
 # Storage helpers
@@ -456,7 +177,7 @@ def _load_json(path: pathlib.Path) -&gt; list:
 
 def _save_json(path: pathlib.Path, data: list) -&gt; None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    with open(path, &#x27;w&#x27;) as f:
+    with open(path, 'w') as f:
         json.dump(data, f, indent=2)
 
 # ---------------------------------------------------------------------------
@@ -467,8 +188,8 @@ def add_disposition(
     rule_id: str,
     alert_id: str,
     disposition: Disposition,
-    analyst: str = &#x27;analyst&#x27;,
-    input_snippet: str = &#x27;&#x27;,
+    analyst: str = 'analyst',
+    input_snippet: str = '',
 ) -&gt; AlertDisposition:
     dispositions: list[dict] = _load_json(DISPOSITIONS_FILE)
     entry = AlertDisposition(
@@ -481,9 +202,9 @@ def add_disposition(
     )
     dispositions.append(entry.__dict__)
     _save_json(DISPOSITIONS_FILE, dispositions)
-    print(f&#x27;Disposition recorded: {rule_id} / {alert_id} → {disposition}&#x27;)
-    if disposition == &#x27;fp&#x27;:
-        print(f&#x27;  → Add input snippet to tests/fixtures/known_good/ as regression case.&#x27;)
+    print(f'Disposition recorded: {rule_id} / {alert_id} → {disposition}')
+    if disposition == 'fp':
+        print(f'  → Add input snippet to tests/fixtures/known_good/ as regression case.')
     return entry
 
 # ---------------------------------------------------------------------------
@@ -496,12 +217,12 @@ def compute_fpr(rule_id: str, window_days: int = 7) -&gt; FPRReport:
 
     window = [
         d for d in all_dispositions
-        if d[&#x27;rule_id&#x27;] == rule_id
-        and datetime.fromisoformat(d[&#x27;timestamp&#x27;]) &gt;= cutoff
+        if d['rule_id'] == rule_id
+        and datetime.fromisoformat(d['timestamp']) &gt;= cutoff
     ]
-    tp = sum(1 for d in window if d[&#x27;disposition&#x27;] == &#x27;tp&#x27;)
-    fp = sum(1 for d in window if d[&#x27;disposition&#x27;] == &#x27;fp&#x27;)
-    pending = sum(1 for d in window if d[&#x27;disposition&#x27;] == &#x27;pending&#x27;)
+    tp = sum(1 for d in window if d['disposition'] == 'tp')
+    fp = sum(1 for d in window if d['disposition'] == 'fp')
+    pending = sum(1 for d in window if d['disposition'] == 'pending')
     total_decided = tp + fp
 
     fpr = fp / total_decided if total_decided &gt; 0 else 0.0
@@ -511,20 +232,20 @@ def compute_fpr(rule_id: str, window_days: int = 7) -&gt; FPRReport:
 
     # Trend: compare first half vs second half of window
     mid = datetime.now(timezone.utc) - timedelta(days=window_days // 2)
-    first_half = [d for d in window if datetime.fromisoformat(d[&#x27;timestamp&#x27;]) &lt; mid]
-    second_half = [d for d in window if datetime.fromisoformat(d[&#x27;timestamp&#x27;]) &gt;= mid]
-    def half_fpr(half: list[dict]) -&gt; float:
-        tp_h = sum(1 for d in half if d[&#x27;disposition&#x27;] == &#x27;tp&#x27;)
-        fp_h = sum(1 for d in half if d[&#x27;disposition&#x27;] == &#x27;fp&#x27;)
-        return fp_h / (tp_h + fp_h) if (tp_h + fp_h) &gt; 0 else 0.0
-    if total_decided &lt; 10:
-        trend = &#x27;insufficient_data&#x27;
+    first_half = [d for d in window if datetime.fromisoformat(d['timestamp']) &lt; mid]
+    second_half = [d for d in window if datetime.fromisoformat(d['timestamp']) &gt;= mid]
+    def half_fpr(half: list[dict]) -&gt; float | None:
+        tp_h = sum(1 for d in half if d['disposition'] == 'tp')
+        fp_h = sum(1 for d in half if d['disposition'] == 'fp')
+        return fp_h / (tp_h + fp_h) if (tp_h + fp_h) &gt; 0 else None   # no decisions: undefined, not 0
+    if total_decided &lt; 10 or half_fpr(first_half) is None or half_fpr(second_half) is None:
+        trend = 'insufficient_data'
     elif half_fpr(second_half) &lt; half_fpr(first_half) - 0.01:
-        trend = &#x27;improving&#x27;
+        trend = 'improving'
     elif half_fpr(second_half) &gt; half_fpr(first_half) + 0.01:
-        trend = &#x27;degrading&#x27;
+        trend = 'degrading'
     else:
-        trend = &#x27;stable&#x27;
+        trend = 'stable'
 
     return FPRReport(
         rule_id=rule_id,
@@ -543,43 +264,43 @@ def compute_fpr(rule_id: str, window_days: int = 7) -&gt; FPRReport:
 # ---------------------------------------------------------------------------
 
 def open_dac_queue_ticket(report: FPRReport) -&gt; None:
-    &#x27;&#x27;&#x27;
+    '''
     Opens a detection engineering queue ticket for an FPR breach.
     In production: calls the ticketing system API (Jira, Linear, GitHub Issues).
     Here: prints the ticket draft and writes to a local breach log.
-    &#x27;&#x27;&#x27;
+    '''
     ticket_id = str(uuid.uuid4())[:8].upper()
     ticket = {
-        &#x27;ticket_id&#x27;: f&#x27;DET-{ticket_id}&#x27;,
-        &#x27;type&#x27;: &#x27;fpr_breach&#x27;,
-        &#x27;rule_id&#x27;: report.rule_id,
-        &#x27;current_fpr&#x27;: round(report.fpr, 4),
-        &#x27;fpr_target&#x27;: report.fpr_target,
-        &#x27;breach_pct&#x27;: round((report.fpr / report.fpr_target - 1) * 100, 1),
-        &#x27;trend&#x27;: report.trend,
-        &#x27;window_days&#x27;: report.window_days,
-        &#x27;recommended_action&#x27;: _fpr_recommendation(report),
-        &#x27;opened_at&#x27;: datetime.now(timezone.utc).isoformat(),
+        'ticket_id': f'DET-{ticket_id}',
+        'type': 'fpr_breach',
+        'rule_id': report.rule_id,
+        'current_fpr': round(report.fpr, 4),
+        'fpr_target': report.fpr_target,
+        'breach_pct': round((report.fpr / report.fpr_target - 1) * 100, 1),
+        'trend': report.trend,
+        'window_days': report.window_days,
+        'recommended_action': _fpr_recommendation(report),
+        'opened_at': datetime.now(timezone.utc).isoformat(),
     }
-    breach_log = DATA_DIR / &#x27;breach_log.json&#x27;
+    breach_log = DATA_DIR / 'breach_log.json'
     existing: list = _load_json(breach_log)
     existing.append(ticket)
     _save_json(breach_log, existing)
-    print(f&#x27;\n[DAC QUEUE] Ticket {ticket[&quot;ticket_id&quot;]} opened:&#x27;)
-    print(f&#x27;  Rule:         {report.rule_id}&#x27;)
-    print(f&#x27;  FPR:          {report.fpr:.1%} (target: {report.fpr_target:.1%}; breach: +{ticket[&quot;breach_pct&quot;]}%)&#x27;)
-    print(f&#x27;  Trend:        {report.trend}&#x27;)
-    print(f&#x27;  Recommended:  {ticket[&quot;recommended_action&quot;]}&#x27;)
+    print(f'\n[DAC QUEUE] Ticket {ticket["ticket_id"]} opened:')
+    print(f'  Rule:         {report.rule_id}')
+    print(f'  FPR:          {report.fpr:.1%} (target: {report.fpr_target:.1%}; breach: +{ticket["breach_pct"]}%)')
+    print(f'  Trend:        {report.trend}')
+    print(f'  Recommended:  {ticket["recommended_action"]}')
 
 def _fpr_recommendation(report: FPRReport) -&gt; str:
     if report.fpr_target &lt;= 0.01:
-        return &#x27;Check keyword list precision; add context NOT conditions; review top-10 FP inputs.&#x27;
-    elif report.trend == &#x27;degrading&#x27;:
-        return &#x27;Traffic pattern has shifted; re-run threshold_calibration_harness.py on recent sample.&#x27;
+        return 'Check keyword list precision; add context NOT conditions; review top-10 FP inputs.'
+    elif report.trend == 'degrading':
+        return 'Traffic pattern has shifted; re-run threshold_calibration_harness.py on recent sample.'
     elif report.fpr &gt; report.fpr_target * 2:
-        return &#x27;Significant breach; consider emergency threshold recalibration and exception list review.&#x27;
+        return 'Significant breach; consider emergency threshold recalibration and exception list review.'
     else:
-        return &#x27;Re-run threshold_calibration_harness.py; review exception list for expired entries.&#x27;
+        return 'Re-run threshold_calibration_harness.py; review exception list for expired entries.'
 
 # ---------------------------------------------------------------------------
 # Exception management
@@ -608,46 +329,46 @@ def add_exception(
     )
     exceptions.append(entry.__dict__)
     _save_json(EXCEPTIONS_FILE, exceptions)
-    print(f&#x27;Exception added: {entry.exception_id} for rule {rule_id}&#x27;)
-    print(f&#x27;  Source: {source_type} = {source_value}&#x27;)
-    print(f&#x27;  Expires: {expiry} (review before renewal)&#x27;)
+    print(f'Exception added: {entry.exception_id} for rule {rule_id}')
+    print(f'  Source: {source_type} = {source_value}')
+    print(f'  Expires: {expiry} (review before renewal)')
     return entry
 
 def review_exceptions() -&gt; None:
     exceptions: list[dict] = _load_json(EXCEPTIONS_FILE)
     today = date.today().isoformat()
-    expired = [e for e in exceptions if e[&#x27;expiry_date&#x27;] &lt; today]
-    active = [e for e in exceptions if e[&#x27;expiry_date&#x27;] &gt;= today]
+    expired = [e for e in exceptions if e['expiry_date'] &lt; today]
+    active = [e for e in exceptions if e['expiry_date'] &gt;= today]
     due_soon = [e for e in active
-                if e[&#x27;expiry_date&#x27;] &lt;= (date.today() + timedelta(days=14)).isoformat()]
+                if e['expiry_date'] &lt;= (date.today() + timedelta(days=14)).isoformat()]
 
-    print(f&#x27;\nException Review Report — {today}&#x27;)
-    print(f&#x27;Total exceptions: {len(exceptions)}&#x27;)
-    print(f&#x27;Active:           {len(active)}&#x27;)
-    print(f&#x27;Expired (remove): {len(expired)}&#x27;)
-    print(f&#x27;Due within 14d:   {len(due_soon)}&#x27;)
+    print(f'\nException Review Report — {today}')
+    print(f'Total exceptions: {len(exceptions)}')
+    print(f'Active:           {len(active)}')
+    print(f'Expired (remove): {len(expired)}')
+    print(f'Due within 14d:   {len(due_soon)}')
 
     if expired:
-        print(&#x27;\nExpired exceptions (removing automatically):&#x27;)
+        print('\nExpired exceptions (removing automatically):')
         for e in expired:
-            print(f&#x27;  {e[&quot;exception_id&quot;]} [{e[&quot;rule_id&quot;]}]: {e[&quot;source_value&quot;]} — expired {e[&quot;expiry_date&quot;]}&#x27;)
+            print(f'  {e["exception_id"]} [{e["rule_id"]}]: {e["source_value"]} — expired {e["expiry_date"]}')
         _save_json(EXCEPTIONS_FILE, active)
-        print(f&#x27;  {len(expired)} expired exception(s) removed.&#x27;)
+        print(f'  {len(expired)} expired exception(s) removed.')
 
     if due_soon:
-        print(&#x27;\nExceptions expiring within 14 days (review and renew if still valid):&#x27;)
+        print('\nExceptions expiring within 14 days (review and renew if still valid):')
         for e in due_soon:
-            print(f&#x27;  {e[&quot;exception_id&quot;]} [{e[&quot;rule_id&quot;]}]: {e[&quot;source_value&quot;]} — expires {e[&quot;expiry_date&quot;]} (owner: {e[&quot;owner&quot;]})&#x27;)
+            print(f'  {e["exception_id"]} [{e["rule_id"]}]: {e["source_value"]} — expires {e["expiry_date"]} (owner: {e["owner"]})')
 
-def is_excepted(rule_id: str, user_id: str = &#x27;&#x27;, ip: str = &#x27;&#x27;) -&gt; bool:
-    &#x27;&#x27;&#x27;Returns True if the alert should be suppressed by an active exception.&#x27;&#x27;&#x27;
+def is_excepted(rule_id: str, user_id: str = '', ip: str = '') -&gt; bool:
+    '''Returns True if the alert should be suppressed by an active exception.'''
     exceptions: list[dict] = _load_json(EXCEPTIONS_FILE)
     today = date.today().isoformat()
-    active = [e for e in exceptions if e[&#x27;rule_id&#x27;] == rule_id and e[&#x27;expiry_date&#x27;] &gt;= today]
+    active = [e for e in exceptions if e['rule_id'] == rule_id and e['expiry_date'] &gt;= today]
     for e in active:
-        if e[&#x27;source_type&#x27;] == &#x27;user_id&#x27; and e[&#x27;source_value&#x27;] == user_id:
+        if e['source_type'] == 'user_id' and e['source_value'] == user_id:
             return True
-        if e[&#x27;source_type&#x27;] == &#x27;ip_range&#x27; and ip.startswith(e[&#x27;source_value&#x27;].rstrip(&#x27;0&#x27;)):
+        if e['source_type'] == 'ip_range' and ip.startswith(e['source_value'].rstrip('0')):
             return True
     return False
 
@@ -656,35 +377,35 @@ def is_excepted(rule_id: str, user_id: str = &#x27;&#x27;, ip: str = &#x27;&#x27
 # ---------------------------------------------------------------------------
 
 def print_full_report() -&gt; None:
-    print(&#x27;\nFPR Report — Seven-Track Gateway&#x27;)
-    print(f&#x27;{&quot;Rule ID&quot;:&lt;35} {&quot;FPR&quot;:&lt;8} {&quot;Target&quot;:&lt;8} {&quot;TP&quot;:&lt;6} {&quot;FP&quot;:&lt;6} {&quot;Pending&quot;:&lt;8} {&quot;Trend&quot;:&lt;12} Status&#x27;)
-    print(&#x27;-&#x27; * 105)
+    print('\nFPR Report — Seven-Track Gateway')
+    print(f'{"Rule ID":&lt;35} {"FPR":&lt;8} {"Target":&lt;8} {"TP":&lt;6} {"FP":&lt;6} {"Pending":&lt;8} {"Trend":&lt;12} Status')
+    print('-' * 105)
     breach_count = 0
     for rule_id in FPR_TARGETS:
         r = compute_fpr(rule_id)
-        status = &#x27;BREACH&#x27; if r.breach else (&#x27;WARN&#x27; if r.trend == &#x27;degrading&#x27; else &#x27;OK&#x27;)
+        status = 'BREACH' if r.breach else ('WARN' if r.trend == 'degrading' else 'OK')
         if r.breach:
             breach_count += 1
             open_dac_queue_ticket(r)
-        fpr_str = f&#x27;{r.fpr:.1%}&#x27; if r.tp_count + r.fp_count &gt;= 10 else &#x27;N/A&#x27;
-        print(f&#x27;{rule_id:&lt;35} {fpr_str:&lt;8} {r.fpr_target:.1%}  {r.tp_count:&lt;6} {r.fp_count:&lt;6} {r.pending_count:&lt;8} {r.trend:&lt;12} {status}&#x27;)
-    print(f&#x27;\nBreach tickets opened: {breach_count}&#x27;)
+        fpr_str = f'{r.fpr:.1%}' if r.tp_count + r.fp_count &gt;= 10 else 'N/A'
+        print(f'{rule_id:&lt;35} {fpr_str:&lt;8} {r.fpr_target:.1%}  {r.tp_count:&lt;6} {r.fp_count:&lt;6} {r.pending_count:&lt;8} {r.trend:&lt;12} {status}')
+    print(f'\nBreach tickets opened: {breach_count}')
 
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
 def main() -&gt; int:
-    parser = argparse.ArgumentParser(description=&#x27;False positive manager&#x27;)
-    parser.add_argument(&#x27;--report&#x27;, action=&#x27;store_true&#x27;, help=&#x27;Print full FPR report&#x27;)
-    parser.add_argument(&#x27;--add-disposition&#x27;, nargs=4,
-                        metavar=(&#x27;RULE_ID&#x27;, &#x27;ALERT_ID&#x27;, &#x27;DISPOSITION&#x27;, &#x27;ANALYST&#x27;),
-                        help=&#x27;Add analyst disposition: tp | fp&#x27;)
-    parser.add_argument(&#x27;--add-exception&#x27;, nargs=4,
-                        metavar=(&#x27;RULE_ID&#x27;, &#x27;SOURCE_TYPE&#x27;, &#x27;SOURCE_VALUE&#x27;, &#x27;JUSTIFICATION&#x27;),
-                        help=&#x27;Add exception entry (90-day expiry; owner defaults to ruwgxo)&#x27;)
-    parser.add_argument(&#x27;--review-exceptions&#x27;, action=&#x27;store_true&#x27;,
-                        help=&#x27;Review and expire overdue exceptions&#x27;)
+    parser = argparse.ArgumentParser(description='False positive manager')
+    parser.add_argument('--report', action='store_true', help='Print full FPR report')
+    parser.add_argument('--add-disposition', nargs=4,
+                        metavar=('RULE_ID', 'ALERT_ID', 'DISPOSITION', 'ANALYST'),
+                        help='Add analyst disposition: tp | fp')
+    parser.add_argument('--add-exception', nargs=4,
+                        metavar=('RULE_ID', 'SOURCE_TYPE', 'SOURCE_VALUE', 'JUSTIFICATION'),
+                        help='Add exception entry (90-day expiry; owner defaults to ruwgxo)')
+    parser.add_argument('--review-exceptions', action='store_true',
+                        help='Review and expire overdue exceptions')
     args = parser.parse_args()
 
     if args.report:
@@ -696,7 +417,7 @@ def main() -&gt; int:
         return 0
     if args.add_exception:
         rule_id, src_type, src_val, justification = args.add_exception
-        add_exception(rule_id, src_type, src_val, &#x27;ruwgxo&#x27;, justification)
+        add_exception(rule_id, src_type, src_val, 'ruwgxo', justification)
         return 0
     if args.review_exceptions:
         review_exceptions()
@@ -704,24 +425,15 @@ def main() -&gt; int:
     parser.print_help()
     return 1
 
-if __name__ == &#x27;__main__&#x27;:
-    sys.exit(main())</code></pre>
-<h3 class="sh2">Deliverable 2</h3>
-<h3 class="sh3">Id</h3>
-<p class="prose">D11.09.2</p>
-<h3 class="sh3">Filename</h3>
-<p class="prose">threshold_calibration_harness.py</p>
-<h3 class="sh3">Description</h3>
-<p class="prose">ROC curve generation and operating point selection for the heuristic components of Tracks 1, 2 and 7. Takes a labelled corpus (known-bad and known-good inputs with raw detector scores) and outputs the ROC curve, the current threshold position, and the calibrated threshold at the target FPR operating point. Extends the Chapter 10 calibration work to the full Chapter 11 FPR target framework.</p>
-<h3 class="sh3">Language</h3>
-<p class="prose">python</p>
-<h3 class="sh3">Python Version</h3>
-<p class="prose">3.12</p>
-<h3 class="sh3">Dependencies</h3>
-<ul class="blist"><li>dataclasses (stdlib)</li><li>statistics (stdlib)</li></ul>
-<h3 class="sh3">Code</h3>
-<pre class="code"><code>#!/usr/bin/env python3
-&#x27;&#x27;&#x27;threshold_calibration_harness.py
+if __name__ == '__main__':
+    sys.exit(main())
+</code></pre>
+<h3 class="sh2">threshold_calibration_harness.py</h3>
+<p class="filename">threshold_calibration_harness.py</p>
+<p class="prose">ROC curve generation and operating point selection for the heuristic components of Tracks 1, 2 and 7. Runs on synthetic labelled corpora (known-bad and known-good raw detector scores), to be replaced with real ones, and outputs the ROC curve, the current threshold position, and the calibrated threshold at the target FPR operating point. Extends the Chapter 10 calibration work to the full Chapter 11 FPR target framework.</p>
+<dl class="fields"><div><dt>Dependencies</dt><dd><ul class="blist"><li>dataclasses (stdlib)</li><li>statistics (stdlib)</li></ul></dd></div></dl>
+<pre class="code" data-lang="python"><code>#!/usr/bin/env python3
+'''threshold_calibration_harness.py
 ROC curve generation and operating point selection for gateway heuristic tracks.
 Calibrates Track 1 (centroid cosine similarity), Track 2 (perplexity), Track 7 (compound).
 Chapter 11, Section 11.09 — AI Security Mastery
@@ -729,9 +441,8 @@ Author: Raghav Dinesh | github: ruwgxo
 
 Usage:
   python3 threshold_calibration_harness.py --track 1
-  python3 threshold_calibration_harness.py --track 7 --current-threshold 0.70
   python3 threshold_calibration_harness.py --all
-&#x27;&#x27;&#x27;
+'''
 
 from __future__ import annotations
 import argparse
@@ -743,9 +454,9 @@ from dataclasses import dataclass
 # ---------------------------------------------------------------------------
 
 TRACK_CONFIG: dict[int, dict] = {
-    1:  {&#x27;name&#x27;: &#x27;Injection Centroid Gate&#x27;,  &#x27;fpr_target&#x27;: 0.05,  &#x27;current_threshold&#x27;: 0.85},
-    2:  {&#x27;name&#x27;: &#x27;Perplexity Detector&#x27;,      &#x27;fpr_target&#x27;: 0.005, &#x27;current_threshold&#x27;: 150.0},
-    7:  {&#x27;name&#x27;: &#x27;Squeezer Compound&#x27;,        &#x27;fpr_target&#x27;: 0.02,  &#x27;current_threshold&#x27;: 0.70},
+    1:  {'name': 'Injection Centroid Gate',  'fpr_target': 0.05,  'current_threshold': 0.85},
+    2:  {'name': 'Perplexity Detector',      'fpr_target': 0.005, 'current_threshold': 150.0},
+    7:  {'name': 'Squeezer Compound',        'fpr_target': 0.02,  'current_threshold': 0.70},
 }
 
 # ---------------------------------------------------------------------------
@@ -782,7 +493,7 @@ class CalibrationResult:
 # ---------------------------------------------------------------------------
 
 def compute_roc(examples: list[ScoredExample]) -&gt; list[ROCPoint]:
-    &#x27;&#x27;&#x27;Compute ROC curve by sweeping threshold over all unique score values.&#x27;&#x27;&#x27;
+    '''Compute ROC curve by sweeping threshold over all unique score values.'''
     thresholds = sorted({e.score for e in examples}, reverse=True)
     n_pos = sum(1 for e in examples if e.label == 1)
     n_neg = sum(1 for e in examples if e.label == 0)
@@ -799,12 +510,12 @@ def compute_roc(examples: list[ScoredExample]) -&gt; list[ROCPoint]:
             fpr=fp / n_neg,
         ))
     # Add (0,0) baseline point
-    points.append(ROCPoint(threshold=float(&#x27;inf&#x27;), tpr=0.0, fpr=0.0))
+    points.append(ROCPoint(threshold=float('inf'), tpr=0.0, fpr=0.0))
     points.sort(key=lambda p: p.fpr)
     return points
 
 def compute_auc(roc_points: list[ROCPoint]) -&gt; float:
-    &#x27;&#x27;&#x27;Trapezoidal AUC.&#x27;&#x27;&#x27;
+    '''Trapezoidal AUC.'''
     if len(roc_points) &lt; 2:
         return 0.0
     auc = 0.0
@@ -819,7 +530,7 @@ def find_operating_point(
     roc_points: list[ROCPoint],
     fpr_target: float,
 ) -&gt; ROCPoint:
-    &#x27;&#x27;&#x27;Find the ROC point closest to but not exceeding fpr_target.&#x27;&#x27;&#x27;
+    '''Find the ROC point closest to but not exceeding fpr_target.'''
     candidates = [p for p in roc_points if p.fpr &lt;= fpr_target]
     if not candidates:
         # All points exceed target; return lowest FPR point
@@ -831,7 +542,7 @@ def find_current_point(
     roc_points: list[ROCPoint],
     current_threshold: float,
 ) -&gt; ROCPoint:
-    &#x27;&#x27;&#x27;Find the ROC point corresponding to the current deployed threshold.&#x27;&#x27;&#x27;
+    '''Find the ROC point corresponding to the current deployed threshold.'''
     if not roc_points:
         return ROCPoint(current_threshold, 0.0, 0.0)
     closest = min(roc_points, key=lambda p: abs(p.threshold - current_threshold))
@@ -844,11 +555,11 @@ def find_current_point(
 import random
 
 def _synthetic_track1_corpus(seed: int = 42) -&gt; list[ScoredExample]:
-    &#x27;&#x27;&#x27;
+    '''
     Track 1 centroid gate: cosine similarity scores.
     Known-bad (adversarial): mean 0.92, SD 0.05.
     Known-good (legitimate): mean 0.72, SD 0.10.
-    &#x27;&#x27;&#x27;
+    '''
     rng = random.Random(seed)
     examples: list[ScoredExample] = []
     for _ in range(500):
@@ -860,11 +571,11 @@ def _synthetic_track1_corpus(seed: int = 42) -&gt; list[ScoredExample]:
     return examples
 
 def _synthetic_track2_corpus(seed: int = 42) -&gt; list[ScoredExample]:
-    &#x27;&#x27;&#x27;
+    '''
     Track 2: full-text perplexity (higher = more anomalous).
     Known-bad (optimised adversarial suffixes): mean 420, SD 120.
     Known-good: mean 60, SD 30.
-    &#x27;&#x27;&#x27;
+    '''
     rng = random.Random(seed)
     examples: list[ScoredExample] = []
     for _ in range(200):
@@ -876,11 +587,11 @@ def _synthetic_track2_corpus(seed: int = 42) -&gt; list[ScoredExample]:
     return examples
 
 def _synthetic_track7_corpus(seed: int = 42) -&gt; list[ScoredExample]:
-    &#x27;&#x27;&#x27;
+    '''
     Track 7 compound: combined squeezer + classifier score [0,1].
     Known-bad: mean 0.85, SD 0.07.
     Known-good: mean 0.45, SD 0.15.
-    &#x27;&#x27;&#x27;
+    '''
     rng = random.Random(seed)
     examples: list[ScoredExample] = []
     for _ in range(300):
@@ -906,33 +617,33 @@ def calibrate_track(track: int) -&gt; CalibrationResult:
     corpus = CORPUS_GENERATORS[track]()
     roc_points = compute_roc(corpus)
     auc = compute_auc(roc_points)
-    current_pt = find_current_point(roc_points, cfg[&#x27;current_threshold&#x27;])
-    calibrated_pt = find_operating_point(roc_points, cfg[&#x27;fpr_target&#x27;])
+    current_pt = find_current_point(roc_points, cfg['current_threshold'])
+    calibrated_pt = find_operating_point(roc_points, cfg['fpr_target'])
 
     # Recommendation
     current_fpr = current_pt.fpr
-    target_fpr = cfg[&#x27;fpr_target&#x27;]
+    target_fpr = cfg['fpr_target']
     if current_fpr &lt;= target_fpr:
         rec = (
-            f&#x27;Current threshold {cfg[&quot;current_threshold&quot;]} already meets FPR target &#x27;
-            f&#x27;({current_fpr:.1%} ≤ {target_fpr:.1%}). No change needed. &#x27;
-            f&#x27;Verify with production sample before confirming.&#x27;
+            f'Current threshold {cfg["current_threshold"]} already meets FPR target '
+            f'({current_fpr:.1%} ≤ {target_fpr:.1%}). No change needed. '
+            f'Verify with production sample before confirming.'
         )
     else:
-        delta = calibrated_pt.threshold - cfg[&#x27;current_threshold&#x27;]
-        direction = &#x27;raise&#x27; if delta &gt; 0 else &#x27;lower&#x27;
+        delta = calibrated_pt.threshold - cfg['current_threshold']
+        direction = 'raise' if delta &gt; 0 else 'lower'
         rec = (
-            f&#x27;Current FPR {current_fpr:.1%} exceeds target {target_fpr:.1%}. &#x27;
-            f&#x27;{direction.capitalize()} threshold from {cfg[&quot;current_threshold&quot;]} to &#x27;
-            f&#x27;{calibrated_pt.threshold:.4f} to reach target. &#x27;
-            f&#x27;TPR will change from {current_pt.tpr:.1%} to {calibrated_pt.tpr:.1%}. &#x27;
-            f&#x27;Re-run coverage heat map after applying change.&#x27;
+            f'Current FPR {current_fpr:.1%} exceeds target {target_fpr:.1%}. '
+            f'{direction.capitalize()} threshold from {cfg["current_threshold"]} to '
+            f'{calibrated_pt.threshold:.4f} to reach target. '
+            f'TPR will change from {current_pt.tpr:.1%} to {calibrated_pt.tpr:.1%}. '
+            f'Re-run coverage heat map after applying change.'
         )
 
     return CalibrationResult(
         track=track,
-        track_name=cfg[&#x27;name&#x27;],
-        current_threshold=cfg[&#x27;current_threshold&#x27;],
+        track_name=cfg['name'],
+        current_threshold=cfg['current_threshold'],
         current_tpr=current_pt.tpr,
         current_fpr=current_pt.fpr,
         calibrated_threshold=calibrated_pt.threshold,
@@ -943,40 +654,46 @@ def calibrate_track(track: int) -&gt; CalibrationResult:
         recommendation=rec,
     )
 
+CORPUS_NOTE = ('Scores come from synthetic corpora with assumed distributions, so the numbers below show the\n'
+               'procedure and are not measurements of the gateway. Replace CORPUS_GENERATORS with labelled\n'
+               'traffic before using a threshold.')
+
 def print_calibration_result(r: CalibrationResult) -&gt; None:
-    print(f&#x27;\nTrack {r.track} — {r.track_name}&#x27;)
-    print(f&#x27;  AUC:                    {r.auc:.4f}&#x27;)
-    print(f&#x27;  FPR target:             {r.fpr_target:.1%}&#x27;)
-    print(f&#x27;  Current threshold:      {r.current_threshold}&#x27;)
-    print(f&#x27;    → TPR: {r.current_tpr:.1%}  FPR: {r.current_fpr:.1%}&#x27;)
-    print(f&#x27;  Calibrated threshold:   {r.calibrated_threshold:.4f}&#x27;)
-    print(f&#x27;    → TPR: {r.calibrated_tpr:.1%}  FPR: {r.calibrated_fpr:.1%}&#x27;)
-    status = &#x27;OK — no change&#x27; if r.current_fpr &lt;= r.fpr_target else &#x27;CALIBRATION NEEDED&#x27;
-    print(f&#x27;  Status:                 {status}&#x27;)
-    print(f&#x27;  Recommendation:&#x27;)
-    print(f&#x27;    {r.recommendation}&#x27;)
+    print(f'\nTrack {r.track} — {r.track_name}')
+    print(f'  AUC:                    {r.auc:.4f}')
+    print(f'  FPR target:             {r.fpr_target:.1%}')
+    print(f'  Current threshold:      {r.current_threshold}')
+    print(f'    → TPR: {r.current_tpr:.1%}  FPR: {r.current_fpr:.1%}')
+    print(f'  Calibrated threshold:   {r.calibrated_threshold:.4f}')
+    print(f'    → TPR: {r.calibrated_tpr:.1%}  FPR: {r.calibrated_fpr:.1%}')
+    status = 'OK — no change' if r.current_fpr &lt;= r.fpr_target else 'CALIBRATION NEEDED'
+    print(f'  Status:                 {status}')
+    print(f'  Recommendation:')
+    print(f'    {r.recommendation}')
 
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
 def main() -&gt; int:
-    parser = argparse.ArgumentParser(description=&#x27;Threshold calibration harness&#x27;)
-    parser.add_argument(&#x27;--track&#x27;, type=int, choices=[1, 2, 7],
-                        help=&#x27;Calibrate a specific track&#x27;)
-    parser.add_argument(&#x27;--all&#x27;, action=&#x27;store_true&#x27;,
-                        help=&#x27;Calibrate all heuristic tracks (1, 2, 7)&#x27;)
+    parser = argparse.ArgumentParser(description='Threshold calibration harness')
+    parser.add_argument('--track', type=int, choices=[1, 2, 7],
+                        help='Calibrate a specific track')
+    parser.add_argument('--all', action='store_true',
+                        help='Calibrate all heuristic tracks (1, 2, 7)')
     args = parser.parse_args()
 
     if args.all:
-        print(&#x27;Threshold Calibration Harness — All Heuristic Tracks&#x27;)
+        print('Threshold Calibration Harness — All Heuristic Tracks')
+        print(CORPUS_NOTE)
         for track in [1, 2, 7]:
             result = calibrate_track(track)
             print_calibration_result(result)
         return 0
 
     if args.track:
-        print(f&#x27;Threshold Calibration Harness — Track {args.track}&#x27;)
+        print(f'Threshold Calibration Harness — Track {args.track}')
+        print(CORPUS_NOTE)
         result = calibrate_track(args.track)
         print_calibration_result(result)
         return 0
@@ -984,125 +701,30 @@ def main() -&gt; int:
     parser.print_help()
     return 1
 
-if __name__ == &#x27;__main__&#x27;:
-    sys.exit(main())</code></pre>
-<h2 class="sh1">Common Mistakes</h2>
-<h3 class="sh2">Id</h3>
-<p class="prose">CM11.09.1</p>
-<h3 class="sh2">Mistake</h3>
-<p class="prose">Setting a single FPR target across all rules in the gateway rather than per-rule targets</p>
-<h3 class="sh2">Why It Happens</h3>
-<p class="prose">A uniform FPR target is simpler to enforce and communicate. Setting different targets for different tracks requires understanding the detection mechanism and analyst impact of each rule individually.</p>
-<h3 class="sh2">Why It Matters</h3>
-<p class="prose">A uniform 5% FPR target is too permissive for Track 1&#x27;s keyword rule (which should be at 1%) and too restrictive for Track 1&#x27;s centroid gate (where 5% is correct). Applying a uniform target miscalibrates both: the keyword rule generates five times as many false positives as necessary, and the centroid gate is calibrated too tightly, reducing true positive coverage to meet a target that was designed for a different detection mechanism.</p>
-<h3 class="sh2">Correct Approach</h3>
-<p class="prose">Set FPR targets per rule based on the detection mechanism, the alert action (block vs flag), and the analyst queue capacity. Block rules (Track 1 keywords) warrant lower FPR targets than flag rules (Track 1 centroid gate). High-priority analyst queues (Track 2 adversarial review) warrant lower FPR targets than general SOC queues.</p>
-<h3 class="sh2">Id</h3>
-<p class="prose">CM11.09.2</p>
-<h3 class="sh2">Mistake</h3>
-<p class="prose">Treating an exception list as a permanent suppression mechanism rather than a time-bounded operational control</p>
-<h3 class="sh2">Why It Happens</h3>
-<p class="prose">Exceptions solve an immediate problem. Once the false positive is suppressed, the problem feels resolved and there is no pressure to revisit the exception.</p>
-<h3 class="sh2">Why It Matters</h3>
-<p class="prose">Without expiry dates and quarterly review, exception lists grow monotonically. Over 12–18 months, a well-intentioned exception list for known automation accounts can expand to cover entire IP ranges, entire departments, and eventually entire user populations — each expansion individually justified, collectively creating large blind spots.</p>
-<h3 class="sh2">Correct Approach</h3>
-<p class="prose">Every exception has a maximum 90-day lifetime enforced by false_positive_manager.py. Renewal requires owner re-confirmation and updated justification. Expired exceptions are removed automatically. The exception list is version-controlled; removing an exception is a PR with the same review requirement as adding one.</p>
-<h3 class="sh2">Id</h3>
-<p class="prose">CM11.09.3</p>
-<h3 class="sh2">Mistake</h3>
-<p class="prose">Calibrating thresholds using the same corpus that was used to build the detection rule</p>
-<h3 class="sh2">Why It Happens</h3>
-<p class="prose">The rule development corpus is available and labelled. Using it for calibration saves the effort of collecting a separate production traffic sample.</p>
-<h3 class="sh2">Why It Matters</h3>
-<p class="prose">A threshold calibrated on the development corpus is optimistic. The development corpus is not representative of production traffic: it over-samples adversarial inputs (to ensure rule development), under-samples the full range of legitimate inputs, and may not reflect recent changes in user behaviour or prompt patterns. A threshold at 5% FPR on the development corpus may produce 20% FPR on production.</p>
-<h3 class="sh2">Correct Approach</h3>
-<p class="prose">Calibrate on a recent production traffic sample with analyst-confirmed labels. The sample must cover at least 14 days to capture weekly traffic patterns. If production traffic has not yet been collected, run the threshold at a conservative (high) setting initially and calibrate downward as labelled production data accumulates.</p>
-<h3 class="sh2">Id</h3>
-<p class="prose">CM11.09.4</p>
-<h3 class="sh2">Mistake</h3>
-<p class="prose">Applying threshold calibration without re-running the ATT&amp;CK coverage heat map</p>
-<h3 class="sh2">Why It Happens</h3>
-<p class="prose">Calibration is perceived as a tuning operation, not a coverage operation. The mental model is: &quot;I am improving the FPR without changing what the rule detects.&quot;</p>
-<h3 class="sh2">Why It Matters</h3>
-<p class="prose">Raising a threshold to reduce FPR also reduces TPR. If the TPR reduction is large enough, the technique that was at score 1 (partial coverage) moves closer to score 0 (no effective coverage for the attack variant near the new threshold). The coverage heat map does not automatically detect this unless it is re-run after the calibration.</p>
-<h3 class="sh2">Correct Approach</h3>
-<p class="prose">Run attck_coverage_heatmap.py --diff immediately after any threshold calibration is applied to staging. If any technique score regresses in the diff output, the calibration must be reviewed: either the threshold change is too aggressive, or the coverage gap it creates is accepted and documented in the technique&#x27;&#x27;s residual_gap field.</p>
-<h3 class="sh2">Id</h3>
-<p class="prose">CM11.09.5</p>
-<h3 class="sh2">Mistake</h3>
-<p class="prose">Tracking FPR as a 30-day rolling average, masking recent breach events</p>
-<h3 class="sh2">Why It Happens</h3>
-<p class="prose">Longer averaging windows produce smoother metrics and fewer false alarms on the FPR monitoring system itself. A 30-day window feels more stable.</p>
-<h3 class="sh2">Why It Matters</h3>
-<p class="prose">A rule calibration applied on day 28 that causes a significant FPR spike will contribute only 3/30 of the rolling window. The 30-day average stays below the breach threshold even as the actual current FPR is many times the target. The breach goes undetected until the spiked data dominates the rolling window.</p>
-<h3 class="sh2">Correct Approach</h3>
-<p class="prose">Use a 7-day rolling window for FPR computation as implemented in false_positive_manager.py. A 7-day window is responsive enough to detect calibration-induced FPR spikes within one week while smoothing over normal day-to-day traffic variance. If desired, compute both 7-day (operational alert) and 30-day (trend reporting) windows simultaneously, and breach-alert on the 7-day metric only.</p>
-<h2 class="sh1">Section Summary</h2>
-<h3 class="sh2">What You Learned</h3>
-<p class="prose">False positive management is the operational discipline that prevents detection
-programmes from eroding through alert fatigue. The seven-track gateway has three
-primary FP sources — near-boundary legitimate inputs, legitimate automation, and
-benign obfuscated prompts — each requiring a different mitigation. The alert fatigue
-death spiral has two intervention points: pre-deployment threshold calibration and
-real-time per-rule FPR monitoring. ROC curve analysis selects operating points at
-target FPR levels; per-rule targets range from 0.5% (Track 2) to 5% (Track 1&#x27;s
-centroid gate and Track 7&#x27;s squeezer alone). Exception management requires expiry dates, quarterly review,
-and version control. Baselining shifts detection from absolute to entity-relative
-thresholds, reducing FPR for high-volume legitimate users. The FPR management
-dimension advances from L1 to L3 after deploying false_positive_manager.py with
-target enforcement and DaC queue integration.</p>
-<h3 class="sh2">Key Terms</h3>
-<h3 class="sh3">Term</h3>
-<p class="prose">Alert fatigue death spiral</p>
-<h3 class="sh3">Definition</h3>
-<p class="prose">The self-reinforcing failure sequence in which high FPR leads analysts to dismiss alerts, causing missed true positives, causing incidents, causing threshold increases, causing coverage reduction. Broken by pre-deployment calibration and real-time per-rule FPR monitoring.</p>
-<h3 class="sh3">Term</h3>
-<p class="prose">ROC curve</p>
-<h3 class="sh3">Definition</h3>
-<p class="prose">A plot of True Positive Rate against False Positive Rate across all threshold values. The operating point is selected where FPR meets the per-rule target. AUC (area under the ROC curve) is a threshold-independent quality measure.</p>
-<h3 class="sh3">Term</h3>
-<p class="prose">Exception</p>
-<h3 class="sh3">Definition</h3>
-<p class="prose">A time-bounded, owner-attributed suppression of detection alerts for a specific known-good traffic source. Maximum 90-day lifetime; auto-expired; version-controlled. Not a substitute for threshold calibration.</p>
-<h3 class="sh3">Term</h3>
-<p class="prose">Baselining</p>
-<h3 class="sh3">Definition</h3>
-<p class="prose">A per-entity (user, endpoint, hour) normal behaviour model. Detection fires when a metric deviates more than 3 standard deviations from the entity&#x27;&#x27;s rolling mean, rather than when it exceeds an absolute threshold. Reduces FPR for high-volume legitimate users.</p>
-<h3 class="sh3">Term</h3>
-<p class="prose">FPR target breach</p>
-<h3 class="sh3">Definition</h3>
-<p class="prose">The condition in which a rule&#x27;&#x27;s 7-day rolling FPR exceeds its documented target by more than 20% relative. Triggers a DaC queue ticket with the rule ID, current FPR, FPR target, and recommended first action.</p>
-<h2 class="sh1">Preview Section 11 10</h2>
-<h3 class="sh2">Title</h3>
-<p class="prose">Detection Engineering Workflow: Hypothesis to Production</p>
-<h3 class="sh2">Teaser</h3>
-<p class="prose">Section 11.10 codifies the end-to-end detection engineering workflow as a seven-phase
-pipeline: hypothesis formation (from threat intelligence and gap analysis), design
-(log source, feature selection, FPR target), build (Sigma rule authoring and test
-cases), test (CI unit tests and staging integration test), deploy (PR review and
-pipeline merge), monitor (FPR tracking and drift detection), and improve (rule
-refinement from FP/FN feedback). The time-to-detect metric measures the elapsed
-time from threat discovery to deployed detection rule; the target is under seven
-days for catalogued techniques and under 24 hours for actively exploited zero-days.
-The workflow integrates all tools from Sections 11.02 through 11.09 into a single
-coherent procedure that any detection engineer can follow for any new ATLAS technique.</p>
-<h2 class="sh1">Metadata</h2>
-<h3 class="sh2">Part</h3>
-<p class="prose">III</p>
-<h3 class="sh2">Chapter</h3>
-<p class="prose">11</p>
-<h3 class="sh2">Section</h3>
-<p class="prose">9</p>
-<h3 class="sh2">Section Id</h3>
-<p class="prose">11.09</p>
-<h3 class="sh2">Tags</h3>
-<ul class="blist"><li>false-positive-management</li><li>threshold-calibration</li><li>alert-fatigue</li><li>roc-curve</li><li>exception-management</li><li>baselining</li><li>fpr-tracking</li><li>dac-queue</li><li>track-3</li><li>track-6</li><li>track-7</li><li>chapter-11</li><li>part-3</li></ul>
-<h3 class="sh2">Atlas Anchors</h3>
+if __name__ == '__main__':
+    sys.exit(main())
+</code></pre>
+<h2 class="sh1">Common mistakes</h2>
+<h3 class="sh2">Setting a single FPR target across all rules in the gateway rather than per-rule targets</h3>
+<dl class="fields"><div><dt>Why It Happens</dt><dd>A uniform FPR target is simpler to enforce and communicate. Setting different targets for different tracks requires understanding the detection mechanism and analyst impact of each rule individually.</dd></div><div><dt>Why It Matters</dt><dd>A uniform 5% FPR target is too permissive for Track 1's keyword rule (which should be at 1%) and too restrictive for Track 1's centroid gate (where 5% is correct). Applying a uniform target miscalibrates both: the keyword rule generates five times as many false positives as necessary, and the centroid gate is calibrated too tightly, reducing true positive coverage to meet a target that was designed for a different detection mechanism.</dd></div><div><dt>Correct Approach</dt><dd>Set FPR targets per rule based on the detection mechanism, the alert action (block vs flag), and the analyst queue capacity. Block rules (Track 1 keywords) warrant lower FPR targets than flag rules (Track 1 centroid gate). High-priority analyst queues (Track 2 adversarial review) warrant lower FPR targets than general SOC queues.</dd></div></dl>
+<h3 class="sh2">Treating an exception list as a permanent suppression mechanism rather than a time-bounded operational control</h3>
+<dl class="fields"><div><dt>Why It Happens</dt><dd>Exceptions solve an immediate problem. Once the false positive is suppressed, the problem feels resolved and there is no pressure to revisit the exception.</dd></div><div><dt>Why It Matters</dt><dd>Without expiry dates and quarterly review, exception lists grow monotonically. Over 12–18 months, a well-intentioned exception list for known automation accounts can expand to cover entire IP ranges, entire departments, and eventually entire user populations — each expansion individually justified, collectively creating large blind spots.</dd></div><div><dt>Correct Approach</dt><dd>Every exception has a maximum 90-day lifetime enforced by false_positive_manager.py. Renewal requires owner re-confirmation and updated justification. Expired exceptions are removed automatically. The exception list is version-controlled; removing an exception is a PR with the same review requirement as adding one.</dd></div></dl>
+<h3 class="sh2">Calibrating thresholds using the same corpus that was used to build the detection rule</h3>
+<dl class="fields"><div><dt>Why It Happens</dt><dd>The rule development corpus is available and labelled. Using it for calibration saves the effort of collecting a separate production traffic sample.</dd></div><div><dt>Why It Matters</dt><dd>A threshold calibrated on the development corpus is optimistic. The development corpus is not representative of production traffic: it over-samples adversarial inputs (to ensure rule development), under-samples the full range of legitimate inputs, and may not reflect recent changes in user behaviour or prompt patterns. A threshold at 5% FPR on the development corpus may produce 20% FPR on production.</dd></div><div><dt>Correct Approach</dt><dd>Calibrate on a recent production traffic sample with analyst-confirmed labels. The sample must cover at least 14 days to capture weekly traffic patterns. If production traffic has not yet been collected, run the threshold at a conservative (high) setting initially and calibrate downward as labelled production data accumulates.</dd></div></dl>
+<h3 class="sh2">Applying threshold calibration without re-running the ATT&amp;CK coverage heat map</h3>
+<dl class="fields"><div><dt>Why It Happens</dt><dd>Calibration is perceived as a tuning operation, not a coverage operation. The mental model is: "I am improving the FPR without changing what the rule detects."</dd></div><div><dt>Why It Matters</dt><dd>Raising a threshold to reduce FPR also reduces TPR. If the TPR reduction is large enough, the technique that was at score 1 (partial coverage) moves closer to score 0 (no effective coverage for the attack variant near the new threshold). The coverage heat map does not automatically detect this unless it is re-run after the calibration.</dd></div><div><dt>Correct Approach</dt><dd>Run attck_coverage_heatmap.py --diff immediately after any threshold calibration is applied to staging. If any technique score regresses in the diff output, the calibration must be reviewed: either the threshold change is too aggressive, or the coverage gap it creates is accepted and documented in the technique's residual_gap field.</dd></div></dl>
+<h3 class="sh2">Tracking FPR as a 30-day rolling average, masking recent breach events</h3>
+<dl class="fields"><div><dt>Why It Happens</dt><dd>Longer averaging windows produce smoother metrics and fewer false alarms on the FPR monitoring system itself. A 30-day window feels more stable.</dd></div><div><dt>Why It Matters</dt><dd>A rule calibration applied on day 28 that causes a significant FPR spike will contribute only 3/30 of the rolling window. The 30-day average stays below the breach threshold even as the actual current FPR is many times the target. The breach goes undetected until the spiked data dominates the rolling window.</dd></div><div><dt>Correct Approach</dt><dd>Use a 7-day rolling window for FPR computation as implemented in false_positive_manager.py. A 7-day window is responsive enough to detect calibration-induced FPR spikes within one week while smoothing over normal day-to-day traffic variance. If desired, compute both 7-day (operational alert) and 30-day (trend reporting) windows simultaneously, and breach-alert on the 7-day metric only.</dd></div></dl>
+<h2 class="sh1">Section summary</h2>
+<p class="prose">False positive management is the operational discipline that prevents detection programmes from eroding through alert fatigue. The seven-track gateway has three primary FP sources — near-boundary legitimate inputs, legitimate automation, and benign obfuscated prompts — each requiring a different mitigation. The alert fatigue death spiral has two intervention points: pre-deployment threshold calibration and real-time per-rule FPR monitoring. ROC curve analysis selects operating points at target FPR levels; per-rule targets range from 0.5% (Track 2) to 5% (Track 1's centroid gate and Track 7's squeezer alone). Exception management requires expiry dates, quarterly review, and version control. Baselining shifts detection from absolute to entity-relative thresholds, reducing FPR for high-volume legitimate users. The FPR management dimension advances from L1 to L3 after deploying false_positive_manager.py with target enforcement and DaC queue integration.</p>
+<h3 class="sh2">Key terms</h3>
+<dl class="fields"><div><dt>Alert fatigue death spiral</dt><dd>The self-reinforcing failure sequence in which high FPR leads analysts to dismiss alerts, causing missed true positives, causing incidents, causing threshold increases, causing coverage reduction. Broken by pre-deployment calibration and real-time per-rule FPR monitoring.</dd></div><div><dt>ROC curve</dt><dd>A plot of True Positive Rate against False Positive Rate across all threshold values. The operating point is selected where FPR meets the per-rule target. AUC (area under the ROC curve) is a threshold-independent quality measure.</dd></div><div><dt>Exception</dt><dd>A time-bounded, owner-attributed suppression of detection alerts for a specific known-good traffic source. Maximum 90-day lifetime; auto-expired; version-controlled. Not a substitute for threshold calibration.</dd></div><div><dt>Baselining</dt><dd>A per-entity (user, endpoint, hour) normal behaviour model. Detection fires when a metric deviates more than 3 standard deviations from the entity's rolling mean, rather than when it exceeds an absolute threshold. Reduces FPR for high-volume legitimate users.</dd></div><div><dt>FPR target breach</dt><dd>The condition in which a rule's 7-day rolling FPR exceeds its documented target by more than 20% relative. Triggers a DaC queue ticket with the rule ID, current FPR, FPR target, and recommended first action.</dd></div></dl>
+<h2 class="sh1">Connections</h2>
+<h3 class="sh2">ATLAS anchors</h3>
 <ul class="blist"><li>Operational: FPR management applies across all ATLAS technique detections</li><li>AML.T0051 — Track 1 FPR target 1% (keyword block rule)</li><li>AML.T0054 — Track 1 jailbreak classifier FPR target 5%</li><li>AML.T0043 — Track 7 compound FPR target 2%; Track 2 perplexity 0.5%</li><li>AML.T0040 — Track 6 rate rule FPR target 2%</li><li>AML.T0020 — Chapter 8 training monitor FPR target 0.5%</li></ul>
-<h3 class="sh2">Word Count Estimate</h3>
-<p class="prose">4500</p>
-<h3 class="sh2">Deliverables Count</h3>
-<p class="prose">2</p>
-<h3 class="sh2">Common Mistakes Count</h3>
-<p class="prose">5</p>
+<div class="box next"><div class="box-label">Next</div>
+<p class="subject">Detection Engineering Workflow: Hypothesis to Production</p>
+<p class="small">Section 11.10 codifies the end-to-end detection engineering workflow as a seven-phase pipeline: hypothesis formation (from threat intelligence and gap analysis), design (log source, feature selection, FPR target), build (Sigma rule authoring and test cases), test (CI unit tests and staging integration test), deploy (PR review and pipeline merge), monitor (FPR tracking and drift detection), and improve (rule refinement from FP/FN feedback). The time-to-detect metric measures the elapsed time from threat discovery to deployed detection rule; the target is under seven days for catalogued techniques and under 24 hours for actively exploited zero-days. The workflow integrates all tools from Sections 11.02 through 11.09 into a single coherent procedure that any detection engineer can follow for any new ATLAS technique.</p>
+<button class="start" onclick="load('s11_10')">Continue to 11.10 →</button>
+</div>
 </article>
